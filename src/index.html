@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>鹭湾市 · 3D 城市破坏沙盒</title><link rel="icon" href="data:,">
+<style>/*STYLE*/</style>
+</head>
+<body>
+<canvas id="world" aria-label="鹭湾市三维场景"></canvas>
+<div id="flash"></div>
+<div id="hud">
+ <div class="top left">
+  <div class="glass id-block">
+   <button id="places" aria-label="切换地点" aria-expanded="false"><i data-i="pin" class="amber"></i>鹭湾市<i data-i="down" class="arr"></i></button>
+   <div class="separator"></div>
+   <div class="damage"><div>破坏率 <strong id="rate">0.0%</strong></div><div class="track"><div id="fill"></div></div></div>
+  </div>
+  <div class="mode glass" aria-label="游戏模式"><button data-mode="0" aria-pressed="true"><i data-i="layers"></i>策略</button><button data-mode="1" aria-pressed="false"><i data-i="aim"></i>第一人称</button><button id="surgeOpen" aria-keyshortcuts="J" title="风暴潮挑战 J"><i data-i="surge"></i><span>风暴潮</span></button></div>
+  <div class="glass" id="observation" hidden>
+   <button id="startFall" title="只改变一侧地基的承载能力，观察双塔商圈的楼体变化">开始沉降演示</button>
+   <span id="detached" hidden></span>
+   <button id="pace" aria-keyshortcuts="T">1× 原速</button>
+   <button id="closeView" aria-label="关闭观察栏并恢复原速" title="关闭观察栏并恢复原速"><i data-i="x"></i></button>
+  </div>
+  <div class="glass pop" id="locationList" hidden></div>
+ </div>
+ <div id="bearing"><canvas id="compass" width="1000" height="90"></canvas><div></div></div>
+ <div class="top right">
+  <button class="glass" id="weather" aria-label="天气与光照" aria-expanded="false"><i data-i="sun" id="skyIcon" class="amber"></i><b id="weatherName">晴天</b><span class="separator"></span><i data-i="wind"></i><span id="windText">3.2 m/s</span><i data-i="down" class="arr"></i></button>
+  <button class="glass icon" id="sound" aria-label="关闭声音" title="声音 M"><i data-i="volume"></i></button>
+  <button class="glass icon" id="reset" aria-label="重建城市" title="重建城市 R"><i data-i="restart"></i></button>
+  <button class="glass icon" id="pause" aria-label="暂停游戏" title="暂停游戏 P"><i data-i="pause"></i></button>
+  <section class="glass pop" id="climate" hidden>
+   <header>天气与光照<button data-close aria-label="关闭"><i data-i="x"></i></button></header>
+   <div id="skies"></div>
+   <div id="conditions">
+    <div>阵风<b id="gustOut">—</b></div><div>沿岸增水<b id="tideOut">—</b></div><div>最深积水<b id="pondOut">—</b></div>
+   </div>
+   <div id="weatherLoss" hidden></div>
+   <label>基础风速<output id="speedOut"></output></label><input id="wind" aria-label="风速" type="range" min="0" max="44" value="3.2" step="0.1">
+   <label>风向<output id="directionOut"></output></label><input id="direction" aria-label="风向" type="range" min="0" max="359" value="110">
+   <label>日照时间<output id="hourOut"></output></label><input id="hour" aria-label="日照时间" type="range" min="6" max="19.5" value="16" step="0.1">
+   <button id="freeWave" title="查看海面巨浪涌入滨海大道"><i data-i="surge"></i><span>引发巨浪</span></button>
+   <button id="defaultSky"><i data-i="restart"></i>恢复默认天气</button>
+  </section>
+ </div>
+ <div id="sight"><svg viewBox="0 0 52 52"><path d="M2 26h12m24 0h12M26 2v12m0 24v12"/><circle cx="26" cy="26" r="2.4"/></svg></div>
+ <div id="feed" hidden></div>
+ <div id="raidMark" hidden></div>
+ <section id="raid" class="glass" hidden aria-label="事件进度">
+   <div class="raidLine">
+    <strong><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 1 23 19l-11-5-11 5ZM3 21l9-4 9 4v2l-9-3-9 3Z"/></svg><span id="eventName">敌军入侵</span></strong>
+    <b id="wave" aria-live="polite"></b><span id="leftTime"></span>
+    <button id="chase" hidden aria-pressed="false" title="跟拍飞机 G" aria-keyshortcuts="G"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M10 4q2-6 4 0l.5 5 7 5v2l-7-2-.9 5 2 2v1l-3.6-1-3.6 1v-1l2-2-.9-5-7 2v-2l7-5Z"/></svg><span>跟拍</span></button>
+    <button id="raidView" aria-label="查看事件全景" title="查看事件全景 V" aria-keyshortcuts="V"><i data-i="aim"></i></button>
+    <button id="raidEnd" aria-label="结束事件" title="结束事件 X"><i data-i="x"></i></button>
+   </div>
+   <div id="homeTeam" hidden>
+     <button id="protect" aria-pressed="true" aria-keyshortcuts="B" title="守军开关 B"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2 3 6v6q0 5 9 10 9-5 9-10V6Z"/><path d="m8 13 4-4 4 4"/></svg><span>守军开启</span></button>
+     <span id="counts"></span>
+     <button id="watch" title="前往海岸守军">看阵地</button>
+   </div>
+   <div id="waves"><span></span><span></span><span></span><span></span></div>
+   <div id="secondRaid" class="raidLine" hidden>
+    <strong>敌军炮击</strong><b id="shellStage"></b><span id="shellClock"></span>
+    <button id="shellView" title="炮击全景" aria-label="查看炮击全景"><i data-i="aim"></i></button>
+    <button id="shellEnd" title="仅结束炮击" aria-label="仅结束炮击"><i data-i="x"></i></button>
+   </div>
+ </section>
+ <button id="map" aria-label="打开城市地图"><canvas id="radar" width="440" height="440"></canvas><span>N<svg viewBox="0 0 24 24"><path d="M2 22 12 1l10 21-10-5z"/></svg></span></button>
+ <div id="actions"></div>
+ <div id="hints">
+   <div><i data-i="mouseL"></i><span id="fireHint">释放</span></div>
+   <div><i data-i="mouseR"></i>转动视角</div>
+   <div><span class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span>移动</div>
+   <div id="heightHint"><span class="keys"><kbd>Z</kbd><kbd>C</kbd></span>升高 / 降低</div>
+   <div><span class="keys"><kbd>Q</kbd><kbd>E</kbd></span>左转 / 右转</div>
+   <button class="glass" id="guide"><i data-i="keyboard"></i><span>操作指南</span></button>
+ </div>
+ <div id="stick"><div></div></div>
+</div>
+<section id="tideDesk" hidden aria-label="风暴潮挑战">
+ <div class="tideToolbar">
+  <div class="tideMeter glass">
+   <i data-i="surge"></i>
+   <div><b>滨海大道</b><span>通行分 <em>目标 80</em></span></div>
+   <strong id="tideScore">100</strong>
+   <div id="scoreTrack"><span></span></div>
+  </div>
+  <div class="tideOptions glass">
+   <button id="tideView" title="回到海堤全景 V" aria-label="海堤全景" aria-keyshortcuts="V"><i data-i="aim"></i></button>
+   <button id="tideSpeed" title="切换慢放 T" aria-keyshortcuts="T">1×</button>
+   <button id="tideSound" title="声音 M" aria-label="静音" aria-keyshortcuts="M"><i data-i="volume"></i></button>
+   <button id="tidePause" title="暂停 P" aria-label="暂停游戏" aria-keyshortcuts="P"><i data-i="pause"></i></button>
+   <button id="tideClose" title="返回沙盒，巨浪继续" aria-label="退出挑战"><i data-i="x"></i></button>
+  </div>
+ </div>
+ <div id="tideClock" class="glass" hidden><div id="tideRound" aria-live="polite"></div><strong id="tideTimer"></strong><small id="tideStatus"></small><div class="tideProgress"><div></div></div></div>
+ <div id="gatePins"></div>
+ <div id="tideConsole" class="glass">
+  <div class="tideBrief">
+   <div>
+    <h2 id="tideTitle" aria-live="polite"></h2>
+    <p id="tideCopy"></p>
+   </div>
+   <div class="tideButtons">
+    <button id="tideReturn" hidden>返回沙盒</button>
+    <button id="tideStart" hidden>开始挑战</button>
+   </div>
+  </div>
+  <div id="gateChoices" role="group" aria-label="调度防潮闸，最多同时升起两段"></div>
+  <div class="tideLegend">
+   <span><b id="gateCount">0 / 2</b> 已选闸段</span>
+   <span class="tideNote">优先拦截高浪，选第 3 段时自动换下最早的一段</span>
+   <span id="tideBest"></span>
+  </div>
+ </div>
+</section>
+<div id="shade" hidden><div id="modal" class="glass" role="dialog" aria-modal="true" aria-labelledby="modalName"></div></div>
+<div id="loading"><div class="loadtitle">鹭湾市</div><div class="loadline"></div><span id="status">正在构建海湾…</span></div>
+<script>window.ART=/*ASSETS*/;</script><script>/*CODE*/</script>
+</body></html>

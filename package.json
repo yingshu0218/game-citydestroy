@@ -1,0 +1,15 @@
+{
+  "name": "luwan-city",
+  "version": "2.11.0",
+  "description": "鹭湾市 · 3D 城市破坏沙盒",
+  "scripts": {
+    "test": "node --test physics.test.mjs",
+    "build": "node build.mjs"
+  },
+  "type": "module",
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "^0.19.3",
+    "esbuild": "^0.28.2",
+    "three": "^0.180.0"
+  }
+}

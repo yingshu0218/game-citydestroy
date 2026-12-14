@@ -1,0 +1,12 @@
+# Dependencies and generated game bundles
+node_modules/
+/out/
+coverage/
+*.log
+
+# Local settings and credentials
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db

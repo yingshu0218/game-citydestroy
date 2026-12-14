@@ -1,0 +1,1908 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { T, V, S, U, Batch, road, coast, surfaceHeight } from "./src/core.js";
+import { city, geometryFor, living } from "./src/city.js";
+import { Structure, cleave, boxes } from "./src/structure.js";
+import {
+  physics,
+  physicsFrame,
+  resetPhysics,
+  strike,
+  attract,
+} from "./src/physics.js";
+import { waterHeight } from "./src/weather.js";
+import fs from "node:fs";
+import {
+  beginInvasion,
+  endInvasion,
+  invasionFrame,
+  duration,
+} from "./src/invasion.js";
+import {
+  isInvasion,
+  cooldownSlot,
+  fire,
+  fxFrame,
+  resetFX,
+  tools,
+} from "./src/powers.js";
+S.dt = 1 / 60;
+S.soft = true;
+S.textures.trees = new T.Texture();
+S.textures.fx = new T.Texture();
+S.mat = S.plain = new T.MeshLambertMaterial({ vertexColors: true });
+city();
+await physics();
+const tower = S.houses[0];
+function advance(n) {
+  for (let i = 0; i < n; i++) {
+    S.time += S.dt;
+    physicsFrame();
+  }
+}
+function area(g) {
+  if (!g) return 0;
+  let total = 0;
+  const a = V(),
+    b = V(),
+    c = V();
+  for (let i = 0; i < g.idx.length; i += 3) {
+    a.fromArray(g.p, g.idx[i] * 3);
+    b.fromArray(g.p, g.idx[i + 1] * 3);
+    c.fromArray(g.p, g.idx[i + 2] * 3);
+    total += b.sub(a).cross(c.sub(a)).length() * 0.5;
+  }
+  return total;
+}
+function close(a, b, msg) {
+  assert(
+    Math.abs(a - b) < 0.000003 * Math.max(1, b),
+    msg + " " + a + " ≈ " + b,
+  );
+}
+function skinArea(b) {
+  const g = new Batch();
+  geometryFor(g, b, 0, b.h);
+  return area(g);
+}
+function budget(b) {
+  let cover = 0;
+  const frames = new Set();
+  for (const a of [...S.actors, ...S.rests])
+    if (a.data?.b === b) {
+      for (const p of a.data.parts) {
+        if (p.frame) {
+          assert(!frames.has(p.c.id));
+          frames.add(p.c.id);
+        }
+        if (p.skin) {
+          assert(!p.c.skin);
+          cover += area(p.skin);
+        }
+      }
+    }
+  for (const c of b.structure.cells) {
+    if (c.skin) cover += area(c.skin);
+    assert.equal(
+      c.frame,
+      !frames.has(c.id),
+      "each structural member has exactly one owner",
+    );
+  }
+  close(cover, skinArea(b), "original facade area");
+}
+test("海面会随风速、风向和时间变化", () => {
+  S.time = 1;
+  S.windV.set(0, 0, 0);
+  const still = waterHeight(99, 60);
+  S.windV.set(20, 0, -10);
+  const windy = waterHeight(99, 60);
+  S.windV.set(-20, 0, 10);
+  assert.notEqual(windy, still);
+  assert.notEqual(windy, waterHeight(99, 60));
+  S.time = 0;
+  assert.notEqual(still, waterHeight(99, 60));
+  S.windV.set(1, 0, 2);
+});
+test("不同建筑初始稳定，所有曲面、檐口、阳台和屋顶切分后面积守恒", () => {
+  const styles = new Set(S.houses.map((b) => b.style));
+  assert(styles.size >= 12);
+  assert.equal(S.houses.length, 430);
+  for (const style of styles) {
+    const b = S.houses.find((q) => q.style === style),
+      s = new Structure(b);
+    const area0 = skinArea(b),
+      patches = s.cells.filter((c) => c.skin);
+    close(
+      patches.reduce((t, c) => t + area(c.skin), 0),
+      area0,
+      style,
+    );
+    const area2 = patches
+      .flatMap((c) => cleave({ c, skin: c.skin, frame: false }))
+      .reduce((t, p) => t + area(p.skin), 0);
+    close(area2, area0, style + " after secondary cuts");
+    assert.equal(s.balance().length, 0, style + " detached");
+    assert.equal(s.pending.length, 0, style + " unstable");
+    const vol = boxes(s, s.cells).reduce(
+      (t, q) => t + q.size.x * q.size.y * q.size.z,
+      0,
+    );
+    close(vol, s.count * s.dx * s.dy * s.dz, style + " volume");
+  }
+});
+test("空中、空地、近海和空旋风不会生出刚体或建筑残片", () => {
+  resetPhysics();
+  strike(V(-395, 271, 158), 14, 20);
+  strike(V(-705, 0, 83), 18, 20);
+  strike(V(87, -2, -37), 13, 24);
+  strike(V(430, -2, 160), 39, 19, { column: true, silent: true, cold: true });
+  attract(V(430, 0, 160), 72, true);
+  advance(10);
+  assert.equal(S.damage, 0);
+  assert.equal(S.actors.length, 0);
+  assert.equal(S.rests.length, 0);
+  assert(S.boats[0].pitchV > 0);
+});
+test("局部命中只移交原位置的构件，塔顶及远侧保留，重复命中不复制材料", () => {
+  resetPhysics();
+  const b = tower,
+    at = V(-124, 61, -332);
+  strike(at, 13, 22);
+  assert.equal(b.top, b.h);
+  assert(b.loss > 0 && b.loss < 0.1);
+  const st = b.structure;
+  assert(st);
+  const lost = st.cells.filter((c) => !c.frame);
+  assert(lost.length > 0 && lost.length < 30);
+  for (const c of lost) assert(st.cells.some((n) => n.j === c.j && n.frame));
+  assert(st.cells.filter((c) => c.point.x < -12).every((c) => c.frame));
+  assert(S.actors.some((a) => a.data?.sheet));
+  for (const a of S.actors.filter((a) => a.data?.b === b)) {
+    assert(a.pos.distanceTo(a.data.pivot.clone().add(st.pos)) < 1e-6);
+  }
+  budget(b);
+  const a = S.actors.find((a) => a.data?.sheet),
+    y = a.pos.y;
+  advance(41);
+  assert(a.pos.y < y || a.velocity.y < 0);
+  strike(at, 13, 22);
+  budget(b);
+  assert.equal(surfaceHeight(b.x, b.z), st.heightAt(b.x, b.z));
+  resetPhysics();
+});
+test("未断开时转移载荷，连接承受不住后分离，落下的原构件会碰撞", () => {
+  const b = tower;
+  const st = new Structure(b);
+  const hit = st.hit(V(b.x, 57, b.z), 31, 26);
+  assert(!hit.free.length);
+  assert(st.pending.length > 0);
+  assert(st.pending.some((m) => m.load > 1));
+  let free = [];
+  for (let i = 0; i < 85 && st.pending.length; i++)
+    free.push(...(st.progress(0.05) || []));
+  assert(free.length > st.count * 0.4);
+  assert(st.cells.every((c) => !c.frame || c.grounded));
+  b.top = b.h;
+  b.loss = 0;
+  const sounds = new Set();
+  S.playSound = (type) => sounds.add(type);
+  strike(V(b.x, 57, b.z), 31, 26);
+  advance(40);
+  const a = S.actors.find((a) => a.data?.collapse && a.data.parts.length > 3);
+  assert(a);
+  // Track the same frame IDs even if later contacts dislodge new pieces.
+  const fallen = new Set(
+    S.actors
+      .filter((a) => a.data?.collapse && a.data.b === b)
+      .flatMap((a) => a.data.parts.filter((p) => p.frame).map((p) => p.c.id)),
+  );
+  const massHeight = () => {
+    let y = 0,
+      count = 0;
+    for (const a of [...S.actors, ...S.rests])
+      if (a.data?.collapse && a.data.b === b)
+        for (const p of a.data.parts) {
+          if (!p.frame || !fallen.has(p.c.id)) continue;
+          y += p.c.point
+            .clone()
+            .sub(a.data.pivot)
+            .applyQuaternion(a.mesh.quaternion)
+            .add(a.pos).y;
+          count++;
+        }
+    return { y: y / count, count };
+  };
+  const before = massHeight();
+  advance(206);
+  const after = massHeight();
+  assert.equal(fallen.size, before.count);
+  assert.equal(before.count, after.count);
+  assert(after.y < before.y - 1);
+  budget(b);
+  assert(S.actors.every((a) => Number.isFinite(a.pos.y)));
+  assert(sounds.has("collapse"));
+  assert(sounds.has("rubble") || sounds.has("tinkle") || sounds.has("drop"));
+  assert(S.damage > 0);
+  S.playSound = null;
+  resetPhysics();
+});
+test("房屋完全失去连接后再次命中原址不会生成新材料", () => {
+  const b = S.houses.find((b) => b.villa);
+  const p = V(b.x, b.h * 0.48, b.z);
+  strike(p, 28, 76);
+  assert.equal(b.top, 0);
+  assert.equal(b.colliders.length, 0);
+  budget(b);
+  advance(4);
+  strike(p, 8, 16);
+  advance(5);
+  budget(b);
+  assert.equal(surfaceHeight(b.x, b.z), 0);
+  resetPhysics();
+});
+test("同一辆车只转换一次，树木和路灯倾倒，重建复原", () => {
+  const t = S.trees.find((t) => t.x > road(t.z) + 11 && t.z > 0 && t.h > 5);
+  const pole = S.poles.find((p) => p.z === 0);
+  const car = S.traffic[0],
+    pos = V(S.carX(car), 1, car.z);
+  strike(pos, 5, 21);
+  assert(car.disabled);
+  const count = S.actors.filter((a) => a.car).length;
+  strike(pos, 5, 21);
+  assert.equal(S.actors.filter((a) => a.car).length, count);
+  strike(V(t.x, 2, t.z), 5, 16);
+  strike(V(pole.x, 1, pole.z), 5, 21);
+  for (let i = 0; i < 96; i++) {
+    living();
+    advance(1);
+  }
+  assert(t.dead && t.tilt > 1);
+  assert(pole.wrecked && pole.tilt > 1);
+  assert.notDeepEqual(
+    S.postMesh.geometry.attributes.position.array,
+    S.postSource,
+  );
+  resetPhysics();
+  assert(S.houses.every((b) => b.h === b.top && !b.loss && !b.structure));
+  assert(S.trees.every((t) => !t.dead && !t.tilt));
+  assert(S.traffic.every((c) => !c.disabled));
+  assert(S.poles.every((p) => !p.wrecked && !p.tilt));
+  assert.deepEqual(S.postMesh.geometry.attributes.position.array, S.postSource);
+  assert(!S.actors.length && !S.rests.length && !S.damage);
+});
+test("事件使用完整离线录音库，已删除合成提示音和随机碎片发射器", () => {
+  const sources = fs.readFileSync("src/audio.js", "utf8");
+  assert(!sources.includes("createOscillator"));
+  for (const f of [
+    "wind",
+    "rain",
+    "surf",
+    "glass",
+    "stone",
+    "fall",
+    "thunder",
+    "splash",
+    "quake",
+    "clack",
+    "flyby",
+    "rolling",
+    "searoll",
+    "distant1",
+    "distant2",
+    "harbor",
+    "harbor2",
+    "windcut",
+    "surge",
+  ])
+    assert(fs.statSync("audio/" + f + ".mp3").size > 1000);
+  for (const f of ["src/physics.js", "src/powers.js"])
+    assert(
+      !/\b(chips|slabs|twirl|breakSection)\b/.test(fs.readFileSync(f, "utf8")),
+    );
+});
+function invasionScene() {
+  U.rings = { value: [] };
+  resetFX();
+  resetPhysics();
+  S.dt = 0.05;
+  S.mode = 0;
+  S.selected = [5, 0];
+  S.cam.set(0, 30, 125);
+  S.camera.rotation.x = -0.177;
+  S.camera.aspect = 1.65;
+  S.mat.side = T.DoubleSide;
+  return S.scene.children.length;
+}
+test("敌军入侵从海上开始，依次完成四波，攻击接触前没有实体碎片，切换视角不打断事件", () => {
+  const base = invasionScene();
+  assert.equal(tools[0][5], "敌军入侵");
+  assert(isInvasion());
+  assert.equal(cooldownSlot(), -1);
+  assert.deepEqual(
+    tools[0].slice(0, 5).map((_, i) => cooldownSlot(i)),
+    [0, 1, 2, 3, 4],
+  );
+  S.cool[5] = 0.47;
+  assert(beginInvasion());
+  const ev = S.invasion;
+  assert.equal(ev.fleet.length, 3);
+  assert.equal(ev.planes.length, 9);
+  assert.equal(S.cool[5], 0.47);
+  assert.equal(beginInvasion(), false);
+  assert(S.invasion === ev);
+  const seen = new Set(),
+    shown = new Set();
+  for (let n = 0; S.invasion && n < Math.ceil(duration / S.dt) + 24; n++) {
+    if (n === 100) {
+      S.mode = 1;
+      assert(!isInvasion());
+      assert.equal(cooldownSlot(), 5);
+      assert.equal(beginInvasion(), false);
+    }
+    if (n === 285) S.mode = 0;
+    S.time += S.dt;
+    fxFrame();
+    living();
+    physicsFrame();
+    seen.add(ev.phase);
+    for (const {
+      mesh: { position: p },
+    } of ev.fleet)
+      assert(p.x > coast(p.z));
+    for (const p of ev.planes) if (p.mesh.visible) shown.add(p.index);
+    if (!ev.landed.shell)
+      assert(!S.damage && !S.actors.length && !S.rests.length);
+  }
+  assert.deepEqual([...seen], [0, 1, 2, 3]);
+  assert.equal(shown.size, 9);
+  assert(S.defenseEnabled);
+  assert(ev.firstSeaReply.x > 900);
+  assert(ev.firstAirReply.x > 300);
+  assert.equal(ev.intercepted, 18);
+  assert.equal(ev.repelled, 3);
+  assert.equal(ev.replies, 27);
+  assert.equal(ev.airPasses, 24);
+  assert.equal(ev.airPops, 24);
+  assert.equal(ev.disrupted, 6);
+  assert.equal(ev.planes.filter((p) => p.shudder && p.heavy).length, 2);
+  assert.equal(ev.planes.filter((p) => p.shudder && !p.heavy).length, 4);
+  for (const p of ev.planes.filter((p) => p.shudder)) {
+    const k = p.shudder.at + 0.32 / p.span;
+    const calm = { ...p, shudder: null };
+    const shake = flightPose(p, k);
+    assert(Math.abs(shake.roll - flightPose(calm, k).roll) > 0.05);
+    assert(shake.pos.equals(flightPose(calm, k).pos));
+    const later = k + 1.6 / p.span;
+    assert.equal(flightPose(p, later).roll, flightPose(calm, later).roll);
+  }
+  assert(ev.prevented.rocket > 0 && ev.prevented.bomb > 0);
+  assert.equal(ev.planes.filter((p) => p.escapingAt).length, 3);
+  for (const p of ev.planes.filter((p) => p.escapingAt)) {
+    const k = p.escapingAt;
+    assert(
+      flightPose(p, k).pos.distanceTo(flightPose(p, k + 0.0001).pos) < 0.36,
+    );
+    assert(flightPose(p, 0.96).pos.x > flightPose(p, k).pos.x);
+  }
+  const scheduled = Object.fromEntries(
+    Object.keys(ev.fired).map((k) => [k, ev.fired[k] + ev.prevented[k]]),
+  );
+  assert.deepEqual(scheduled, {
+    shell: 18,
+    rain: 54,
+    bomb: 24,
+    streak: 54,
+    rocket: 18,
+  });
+  assert.deepEqual(
+    { ...ev.landed, rain: ev.landed.rain + ev.intercepted },
+    ev.fired,
+  );
+  assert.equal(ev.landed.rain, 36);
+  assert.equal(ev.city.used.size, 72);
+  for (let i = 0; i < 70; i += 10) {
+    assert.equal(
+      new Set(ev.city.previous.slice(i, i + 10).map((p) => p.district)).size,
+      10,
+    );
+  }
+  assert(ev.time >= duration && ev.time < duration + 0.051);
+  assert(S.damage > 0 && S.houses.some((b) => b.loss > 0));
+  assert.equal(ev.root.parent, null);
+  assert(!S.invasion);
+  resetFX();
+  resetPhysics();
+  assert.equal(S.scene.children.length, base);
+});
+test("暂停和重新选择城区不会复启动画。提前结束、重建后都不会遗留攻击", () => {
+  const base = invasionScene();
+  assert(beginInvasion());
+  const ev = S.invasion;
+  for (let i = 0; i < 26; i++) fxFrame();
+  assert(ev.shots.length > 0);
+  const before = ev.time,
+    initial = ev.focus.clone(),
+    first = ev.shots[0].end.clone();
+  S.paused = true;
+  for (let i = 0; i < 200; i++) invasionFrame();
+  assert.equal(ev.time, before);
+  S.paused = false;
+  fire(V(tower.x, tower.h, tower.z));
+  assert(!initial.equals(ev.focus));
+  assert.equal(ev.focus.x, tower.x);
+  assert.equal(ev.focus.z, tower.z);
+  assert(ev.shots[0].end.equals(first));
+  assert(S.invasion === ev);
+  assert.equal(ev.time, before);
+  endInvasion();
+  assert(!S.invasion);
+  for (let i = 0; i < Math.ceil(duration / S.dt) + 24; i++) fxFrame();
+  assert(!S.damage && !S.actors.length);
+  assert(beginInvasion());
+  for (let i = 0; i < 110; i++) fxFrame();
+  assert(S.damage > 0);
+  const loss = S.damage;
+  endInvasion();
+  assert.equal(S.damage, loss);
+  assert(beginInvasion());
+  resetFX();
+  resetPhysics();
+  for (let i = 0; i < Math.ceil(duration / S.dt) + 24; i++) fxFrame();
+  assert(!S.invasion && !S.damage && !S.actors.length);
+  assert.equal(S.scene.children.length, base);
+});
+test("舰影远离海岸，三组烟带共享渲染资源，提前结束后清除海面反光、声音和局部照明", () => {
+  const base = invasionScene();
+  let stops = 0;
+  const sounds = [];
+  S.playSound = (name) => sounds.push(name);
+  S.stopFlybys = () => {
+    stops++;
+  };
+  beginInvasion();
+  const ev = S.invasion;
+  let maxRain = 0;
+  for (let i = 0; i < 196; i++) {
+    S.time += S.dt;
+    fxFrame();
+    living();
+    physicsFrame();
+    maxRain = Math.max(
+      maxRain,
+      ev.intercepted +
+        ev.shots.filter((q) => q.kind === "rain" && q.touch === null).length,
+    );
+    assert(ev.trails.g.drawRange.count <= ev.trails.g.index.count);
+    assert(ev.glow.g.instanceCount <= ev.glow.sizes.count);
+    for (const ship of ev.fleet) {
+      assert(ship.mesh.position.x - coast(ship.mesh.position.z) > 850);
+      assert(!ship.mesh.visible && ship.haze.visible);
+      assert(ship.haze.position.equals(ship.mesh.position));
+    }
+  }
+  assert.equal(ev.phase, 1);
+  assert(maxRain >= 41);
+  assert.equal(ev.fired.rain, 54);
+  for (const id of [0, 1, 2])
+    assert.equal(
+      ev.slots.filter((q) => q.kind === "rain" && q.id === id).length,
+      18,
+    );
+  for (const shot of ev.shots.filter((q) => q.kind === "rain"))
+    assert(shot.source.x > 1100);
+  assert(
+    sounds.includes("seaRoll") &&
+      sounds.includes("windcut") &&
+      sounds.includes("harbor"),
+  );
+  assert(ev.trails.g.drawRange.count > 0);
+  assert(U.horizons.value.some((v) => v.w > 0));
+  assert(U.exposureShift.value > 0.95);
+  const a = ev.trails.pos.array;
+  assert(a.every(Number.isFinite));
+  endInvasion();
+  assert.equal(stops, 1);
+  delete S.playSound;
+  delete S.stopFlybys;
+  assert.equal(U.exposureShift.value, 0);
+  assert([...U.horizons.value, ...U.embers.value].every((v) => v.w === 0));
+  resetPhysics();
+  assert.equal(S.scene.children.length, base);
+});
+
+import {
+  beginBarrage,
+  barrageDuration,
+  barrageFrame,
+  quietLead,
+} from "./src/barrage.js";
+import { startEvent, isBarrage, stopEvent } from "./src/powers.js";
+import { openWater } from "./src/core.js";
+
+test("四处地标有独立结构，可损坏和复原。灯塔礁石上的构件不计入落水", () => {
+  const base = invasionScene();
+  assert.deepEqual(
+    S.landmarks.map((b) => b.style),
+    ["clock", "hall", "pagoda", "beacon"],
+  );
+  const light = S.landmarks[3];
+  assert(!openWater(light.x, light.z));
+  assert(openWater(light.x + 20, light.z));
+  for (const b of S.landmarks) {
+    assert(b.landmark);
+    const y = b.h * 0.58;
+    assert(b.roofline(b, 0, 0) >= y);
+    strike(V(b.x, y, b.z), 8, 19, { raid: true, harbor: true });
+    assert(b.loss > 0, b.name);
+  }
+  assert(S.damage > 0);
+  resetPhysics();
+  for (const b of S.landmarks) assert.equal(b.loss, 0);
+  assert.equal(S.scene.children.length, base);
+});
+test("独立炮击开场只有远声，无火光和碎片，不移动镜头。四轮 80 次接触分布在不同街区", () => {
+  const base = invasionScene();
+  const sounds = [];
+  S.playSound = (name) => sounds.push(name);
+  S.selected[0] = 6;
+  assert.equal(tools[0][6], "敌军炮击");
+  assert(isBarrage());
+  assert.equal(cooldownSlot(), -1);
+  const origin = S.cam.clone();
+  assert(beginBarrage());
+  const ev = S.barrage;
+  assert.equal(beginBarrage(), false);
+  assert.equal(ev.contacts[0].when, quietLead);
+  assert.equal(ev.contacts.length, 80);
+  const frame = () => {
+    S.time += S.dt;
+    fxFrame();
+    living();
+    physicsFrame();
+  };
+  for (let i = 0; i < 64; i++) frame();
+  assert.deepEqual(sounds, ["distant1"]);
+  const cue = ev.contacts[0];
+  assert(cue.progress > 0 && cue.progress < 1 && cue.pos.y > 125);
+  assert(cue.arc.v0.x > 1000 && cue.pos.x < cue.arc.v0.x);
+  assert(cue.pos.distanceTo(cue.arc.getPoint(cue.progress)) < 0.001);
+  assert(cue.arc.isQuadraticBezierCurve3);
+  const location = cue.pos.clone();
+  assert(!ev.root && !ev.landed && !S.actors.length && !S.damage);
+  assert([...U.horizons.value, ...U.embers.value].every((v) => v.w === 0));
+  assert.equal(S.scene.children.length, base);
+  assert(origin.equals(S.cam));
+  S.paused = true;
+  const time = ev.time;
+  for (let i = 0; i < 128; i++) barrageFrame();
+  assert(cue.pos.equals(location));
+  assert.equal(ev.time, time);
+  S.paused = false;
+  for (let i = 0; S.barrage && i < 420; i++) frame();
+  assert.equal(ev.wave, 4);
+  assert.equal(ev.landed, 80);
+  assert(
+    ev.contacts.every((q) => q.done) &&
+      ev.contacts.some((q) => q.progress < 1 && q.pos.y > 2),
+  );
+  assert.equal(sounds.filter((t) => t.startsWith("distant")).length, 4);
+  for (let i = 0; i < 4; i++) {
+    const wave = ev.contacts.filter((q) => q.wave === i);
+    assert.equal(wave.length, 20);
+    assert.deepEqual(
+      Array.from(
+        { length: 10 },
+        (_, i) => wave.filter((c) => c.district === i).length,
+      ),
+      Array(10).fill(2),
+    );
+    assert(
+      wave.some((t) => t.z < -200) &&
+        wave.some((t) => t.z > -212) &&
+        wave.some((t) => t.x < -224),
+    );
+  }
+  assert(S.damage > 0);
+  assert(!S.barrage && !ev.root.parent);
+  delete S.playSound;
+  resetFX();
+  resetPhysics();
+  assert.equal(S.scene.children.length, base);
+});
+test("轰炸中再点炮击，飞机、两条时间线和后续落点都保留，可分别中止", () => {
+  const base = invasionScene();
+  const step = (n) => {
+    for (let i = 0; i < n; i++) {
+      S.time += S.dt;
+      fxFrame();
+    }
+  };
+  startEvent();
+  const ev = S.invasion;
+  step(316);
+  const flying = ev.planes.filter((p) => p.mesh.visible);
+  assert.equal(flying.length, 3);
+  const before = ev.time,
+    count = ev.fired.bomb;
+  S.selected[0] = 6;
+  startEvent();
+  const other = S.barrage;
+  S.paused = true;
+  step(5);
+  S.paused = false;
+  assert.equal(ev.time, before);
+  assert.equal(other.time, 0);
+  step(12);
+  assert(
+    S.invasion === ev && other === S.barrage && ev.root.parent === S.scene,
+  );
+  assert(flying.every((p) => p.mesh.visible && p.mesh.parent));
+  assert(ev.fired.bomb > count && ev.time > before && other.time > 0.5);
+  step(80);
+  assert(other.landed > 0 && ev.landed.bomb > 0);
+  stopEvent("barrage");
+  assert(S.invasion === ev && !S.barrage && ev.root.parent);
+  startEvent();
+  const again = S.barrage;
+  assert(again && again !== other);
+  stopEvent("invasion");
+  step(Math.ceil((quietLead + 1.1) / S.dt));
+  assert(!S.invasion && again === S.barrage && again.landed > 0);
+  resetFX();
+  resetPhysics();
+  assert.equal(S.scene.children.length, base);
+});
+test("炮击先开始也能并行，全部中止和重建会一起清理未发生的事件", () => {
+  const base = invasionScene();
+  for (const stop of [stopEvent, resetFX]) {
+    S.selected[0] = 6;
+    startEvent();
+    const first = S.barrage;
+    S.selected[0] = 5;
+    startEvent();
+    assert(first && first === S.barrage && S.invasion);
+    for (let i = 0; i < 8; i++) fxFrame();
+    assert(first.time > 0 && S.invasion.time > 0);
+    stop();
+    for (let i = 0; i < Math.ceil(barrageDuration / S.dt) + 1; i++) fxFrame();
+    assert(!S.barrage && !S.invasion && !S.damage && !S.actors.length);
+    assert.equal(S.scene.children.length, base);
+  }
+  resetPhysics();
+});
+
+import { flightCurve, flightPose, routes } from "./src/airshow.js";
+import { Districts } from "./src/districts.js";
+import { drawPart, groups } from "./src/structure.js";
+
+test("每次从十个街区重新抽取，单次八十处不复用同一建筑", () => {
+  const a = new Districts(),
+    b = new Districts();
+  for (let i = 0; i < 80; i++) {
+    a.pick(i % 10 === 0 ? V(-129, 0, -203) : null);
+    b.pick();
+  }
+  assert.equal(a.used.size, 80);
+  assert.equal(b.used.size, 80);
+  assert.notDeepEqual(a.previous, b.previous);
+  for (let i = 0; i < 80; i += 10) {
+    const deck = a.previous.slice(i, i + 10);
+    assert.equal(new Set(deck.map((p) => p.district)).size, 10);
+    const xs = deck.map((p) => p.x),
+      zs = deck.map((p) => p.z);
+    assert(Math.max(...xs) - Math.min(...xs) > 215);
+    assert(Math.max(...zs) - Math.min(...zs) > 665);
+  }
+});
+test("飞行速度连续，机头跟随航向，航迹与现有楼顶分离", () => {
+  for (let batch = 0; batch < 3; batch++) {
+    const fleet = routes(V(-20, 0, -30));
+    assert.equal(fleet.length, 9);
+    for (const a of fleet) {
+      a.curve = flightCurve(a);
+      let last,
+        bank = 0;
+      for (let i = 0; i <= 120; i++) {
+        const pose = flightPose(a, i / 120);
+        const { pos, dir, q, roll } = pose;
+        bank = Math.max(bank, Math.abs(roll));
+        assert(V(-1, 0, 0).applyQuaternion(q).dot(dir) > 0.99999);
+        if (last) {
+          const ratio = (pos.distanceTo(last.pos) * 120) / a.curve.getLength();
+          assert(ratio > 0.97 && ratio < 1.03);
+          assert(q.angleTo(last.q) < 0.18);
+        }
+        for (const b of S.houses)
+          if (
+            Math.abs(pos.x - b.x) <= b.w / 2 + 6 &&
+            Math.abs(pos.z - b.z) <= b.d / 2 + 6
+          )
+            assert(pos.y > b.top + 8);
+        last = pose;
+      }
+      assert(bank > 0.048);
+    }
+  }
+});
+test("墙面有共享的斜切边，楼板断面不再是矩形，撞击分离保留每个原构件", () => {
+  const b = S.houses.find((b) => b.style === "glass"),
+    st = new Structure(b);
+  let slanted = 0;
+  for (const { skin: g } of st.cells) {
+    if (!g) continue;
+    for (let j = 0; j < g.idx.length; j += 3) {
+      const n = g.idx[j] * 3,
+        m = g.idx[j + 1] * 3;
+      const dx = g.p[n] - g.p[m],
+        dy = g.p[n + 1] - g.p[m + 1];
+      if (Math.abs(dx) > 0.12 && Math.abs(dy) > 0.12) slanted++;
+    }
+  }
+  assert(slanted > 20);
+  const center = st.cells.find((c) => c.core),
+    panel = new Batch();
+  drawPart(panel, { c: center, frame: true, mode: "deck" });
+  assert(new Set(panel.p.filter((v, i) => i % 3 === 0)).size > 5);
+  const parts = st.cells.map((c) => ({ c, frame: true, skin: c.skin }));
+  const pieces = groups(parts, 14, false, center.point);
+  assert(pieces.length > 1);
+  assert.equal(pieces.flat().length, parts.length);
+  assert.equal(new Set(pieces.flat()).size, parts.length);
+  assert.equal(
+    pieces[0].some((p) => p.c === center),
+    true,
+  );
+});
+
+import { oceanRing, clearSea } from "./src/weather.js";
+import { changeDefense } from "./src/wardens.js";
+import { contact } from "./src/intersection.js";
+
+test("波峰传播、回落和清理。船只在同一片水面上起伏", () => {
+  invasionScene();
+  const boat = S.boats[0],
+    x = boat.m.position.x,
+    z = boat.m.position.z;
+  const before = waterHeight(x, z);
+  oceanRing(V(x, z * 0, z), 22);
+  assert(waterHeight(x, z) > before + 1);
+  living();
+  assert.equal(
+    boat.m.position.y,
+    waterHeight(boat.m.position.x, boat.m.position.z),
+  );
+  S.time += 1;
+  const crest = waterHeight(x + 16.16, z);
+  clearSea();
+  assert(crest > waterHeight(x + 16.16, z) + 1);
+  const off = waterHeight(x, z);
+  oceanRing(V(x, 0, z), 16);
+  S.time += 7;
+  const calm = waterHeight(x, z);
+  clearSea();
+  assert.equal(calm, waterHeight(x, z));
+  assert.notEqual(off, calm);
+  resetPhysics();
+});
+
+test("两侧引桥连续，匝道落地。局部切断、失去桥塔、入水和重建均使用原桥段", () => {
+  const base = invasionScene(),
+    { parts, paths } = S.crossing;
+  assert.equal(paths.length, 3);
+  for (const path of paths) {
+    for (let i = 1; i < path.length; i++)
+      assert(path[i - 1].b.equals(path[i].a));
+    assert(Math.min(path[0].a.y, path.at(-1).b.y) < 0.5);
+  }
+  assert(paths[0][0].a.y < 0.5 && paths[0].at(-1).b.y < 0.5);
+  const deck = paths[0].find((e) => e.p.x > 348);
+  const { x, z } = deck.p;
+  assert(surfaceHeight(x, z) > 15);
+  assert(contact(V(x, 43, z + 2), V(x, 0, z + 2)).y > 14);
+  const original = deck.mesh.geometry.attributes.position.count;
+  strike(deck.p.clone(), 6, 26);
+  assert(!deck.intact && !deck.collider && !deck.mesh.visible);
+  assert.equal(S.crossing.lost, 1);
+  assert.equal(S.crossing.texture.image.data[Math.floor(x)], 0);
+  assert(surfaceHeight(x, z) < 0);
+  const falling = S.actors.find((a) => a.bridge === "桥面");
+  assert(
+    falling && falling.mesh.geometry.attributes.position.count === original,
+  );
+  assert(!falling.velocity.x && !falling.velocity.z);
+  advance(40);
+  assert(S.afloat.some((a) => a.mesh === falling.mesh));
+  advance(171);
+  assert(!falling.mesh.parent);
+  const tower = parts.find((e) => e.kind === "桥塔" && e.p.x > 500);
+  strike(tower.p.clone(), 8, 55);
+  assert(!tower.intact && tower.cables.every((m) => !m.visible));
+  assert(S.crossing.pending.size > 0);
+  advance(31);
+  assert(paths[0].filter((e) => e.tower === tower).every((e) => !e.intact));
+  assert(S.crossing.vehicles.some((v) => v.gone));
+  const ramp = paths[1][11];
+  strike(ramp.p.clone(), 7, 26);
+  assert(!ramp.intact && S.damage > 0);
+  resetPhysics();
+  assert(
+    parts.every((e) => e.intact && e.mesh.visible && e.collider && e.hp === 1),
+  );
+  assert(!S.crossing.lost && !S.afloat.length);
+  assert.equal(S.scene.children.length, base);
+});
+
+test("关闭守军，全部来袭物和飞行事件恢复原有数量", () => {
+  const base = invasionScene();
+  assert.equal(S.wardens.length, 6);
+  assert(S.defenseEnabled);
+  beginInvasion();
+  const ev = S.invasion;
+  changeDefense();
+  assert(!S.defenseEnabled);
+  S.dt = 0.1;
+  for (let i = 0; i < 320 && S.invasion; i++) {
+    S.time += S.dt;
+    invasionFrame();
+    physicsFrame();
+  }
+  assert.deepEqual(ev.fired, {
+    shell: 18,
+    rain: 54,
+    bomb: 24,
+    streak: 54,
+    rocket: 18,
+  });
+  assert.deepEqual(ev.fired, ev.landed);
+  assert(!ev.intercepted && !ev.repelled && !ev.replies);
+  assert(!ev.airPasses && !ev.airPops && !ev.disrupted);
+  assert(ev.planes.every((p) => !p.shudder));
+  resetPhysics();
+  assert(S.defenseEnabled);
+  assert.equal(S.scene.children.length, base);
+});
+
+test("大范围黑洞会移交并吞没原物体，结束后无残留，重建恢复街景和阵地", () => {
+  const base = invasionScene();
+  S.selected[0] = 2;
+  const p = V(-39, 4, 0);
+  const remote = S.houses.find(
+    (b) =>
+      b.villa &&
+      Math.hypot(p.x - b.x, b.z) > 87 &&
+      Math.hypot(p.x - b.x, b.z) < 117,
+  );
+  assert(remote);
+  fire(p);
+  const h = S.hole;
+  assert(h && !h.items.length && !S.actors.length);
+  const frame = () => {
+    S.time += S.dt;
+    fxFrame();
+    living();
+    physicsFrame();
+  };
+  let first;
+  for (let i = 0; i < 152; i++) {
+    frame();
+    if (!first && h.items.length) first = h.items[0].mesh;
+    if (i === 64) assert(h.count > 20 && h.items.length);
+  }
+  assert(first && !first.parent);
+  assert(h.complete && !h.items.length && !S.hole);
+  assert(
+    h.kinds["构件"] > 3 &&
+      h.kinds["车辆"] > 0 &&
+      h.kinds["树木"] > 0 &&
+      h.kinds["守军"] > 0,
+  );
+  assert.equal(remote.top, 0);
+  assert(!U.sink.value.z);
+  assert(S.wardens.some((w) => !w.group.visible));
+  resetFX();
+  resetPhysics();
+  living();
+  assert(S.wardens.every((w) => w.group.visible));
+  assert(
+    S.trees.every((t) => !t.consumed) && S.treeMesh.count === S.trees.length,
+  );
+  assert(!S.swallowed && S.poles.every((t) => !t.consumed));
+  assert.equal(S.scene.children.length, base);
+  fire(V(265, 16, -679));
+  for (let i = 0; i < 26; i++) frame();
+  assert(S.crossing.lost > 0 && S.hole);
+  resetFX();
+  resetPhysics();
+  assert(!S.hole && !S.crossing.lost);
+  assert.equal(S.scene.children.length, base);
+});
+
+import { straightStreak } from "./src/wardens.js";
+import { displaced } from "./src/distress.js";
+import { crushPortions } from "./src/physics.js";
+test("短曳光离开起点后固定为一条直线，移动场景对象不会改变已生成的动画", () => {
+  const a = V(3, 5, 7),
+    b = V(21, 27, 45);
+  const original = a.clone(),
+    end = b.clone(),
+    clip = straightStreak(a, b, 0, 0.5);
+  a.set(-39, 220, 1);
+  b.set(404, 8, -200);
+  for (let i = 0; i <= 40; i++) {
+    const p = clip.at(i / 40);
+    assert(p.distanceTo(original.clone().lerp(end, i / 40)) < 1e-8);
+    assert(
+      p.clone().sub(original).cross(end.clone().sub(original)).length() < 1e-7,
+    );
+  }
+});
+test("连接断开前有沉降，转交给刚体的断面保留位置和旧的变形", () => {
+  const b = { ...tower },
+    st = new Structure(b);
+  st.hit(V(b.x, 57, b.z), 31, 26);
+  assert(st.bend && st.pending.length);
+  const at = V(0, 89, 0);
+  const prior = displaced(at.clone(), st.bend);
+  st.progress(0.04);
+  const after = displaced(at.clone(), st.bend);
+  assert(after.y < prior.y && prior.y < at.y);
+  assert(displaced(V(0, 2, 0), st.bend).equals(V(0, 2, 0)));
+  const c = st.cells.find((c) => c.frame && c.skin && c.point.y > 81);
+  const left = new Batch(),
+    right = new Batch();
+  drawPart(left, { c, frame: true, skin: c.skin });
+  const piece = st.take(c, true);
+  st.progress(0.04);
+  drawPart(right, piece);
+  assert.deepEqual(right.p, left.p);
+  assert(right.p.every(Number.isFinite));
+  assert.notEqual(st.bend, piece.bend);
+});
+test("较大的倒塌段先从接触处破开，远端仍然成片，分裂没有复制或丢失构件", () => {
+  const b = { ...tower },
+    st = new Structure(b);
+  const parts = st.cells.map((c) => ({ c, frame: true, skin: c.skin }));
+  const portions = crushPortions(parts, parts[0].c.point, false);
+  assert(portions.length >= 3);
+  assert(
+    portions.some(
+      (p) => p.length > parts.length * 0.55 && !p.includes(parts[0]),
+    ),
+  );
+  assert(
+    portions.some(
+      (p) => p.length < parts.length * 0.25 && p.includes(parts[0]),
+    ),
+  );
+  assert.equal(portions.flat().length, parts.length);
+  assert.equal(new Set(portions.flat()).size, parts.length);
+});
+
+test("首次远海演出结束后仍可开启对空交火，中断的是单次动作，飞机会继续飞行", () => {
+  const base = invasionScene(),
+    sounds = [];
+  S.playSound = (name, at, v, moving, ev) => sounds.push({ name, ev });
+  beginInvasion();
+  const ev = S.invasion;
+  const tick = (n) => {
+    for (let i = 0; i < n; i++) {
+      S.time += S.dt;
+      fxFrame();
+    }
+  };
+  changeDefense();
+  tick(271);
+  assert(!ev.airPops && !ev.replies && !ev.repelled);
+  const plane = ev.planes[0];
+  assert(plane.mesh.visible);
+  changeDefense();
+  tick(26);
+  assert(ev.airPasses > 0 && ev.streaks.some((q) => q.air));
+  assert(ev.airPops > 0);
+  assert(
+    sounds.some((q) => q.name === "salvo" && q.ev === ev) &&
+      sounds.some((q) => q.name === "airCrack" && q.ev === ev),
+  );
+  tick(30);
+  assert(plane.mesh.visible && plane.shudder);
+  assert(ev.disrupted >= 1 && ev.prevented.bomb >= 1);
+  assert.equal(ev.repelled, 0);
+  const previous = plane.mesh.position.clone(),
+    counter = ev.airPasses;
+  changeDefense();
+  tick(29);
+  assert(plane.mesh.visible && !plane.mesh.position.equals(previous));
+  assert.equal(ev.airPasses, counter);
+  assert.equal(ev.streaks.length, 0);
+  assert.equal(ev.flares.length, 0);
+  delete S.playSound;
+  resetFX();
+  resetPhysics();
+  assert.equal(S.scene.children.length, base);
+});
+test("七段新录音、低频和混响模块都随离线源码提供", () => {
+  for (const name of [
+    "snapA",
+    "snapB",
+    "pressureA",
+    "pressureB",
+    "airRush",
+    "turbine",
+    "rumble",
+  ]) {
+    assert(fs.statSync("audio/" + name + ".mp3").size > 10000);
+  }
+  const stage = fs.readFileSync("src/soundstage.js", "utf8");
+  assert(
+    stage.includes("createConvolver()") && !stage.includes("createOscillator"),
+  );
+  assert(stage.includes("createStereoPanner"));
+});
+
+import {
+  weatherStep,
+  roadDepth,
+  exposure,
+  clearRunoff,
+} from "./src/climate.js";
+import { whirlwind } from "./src/physics.js";
+import { setupStorm, thunderFrame, sprayFrame } from "./src/stormFX.js";
+
+function beginWeather(preset, wind) {
+  resetFX();
+  resetPhysics();
+  Object.assign(S, {
+    time: 0,
+    dt: 0.05,
+    rain: 0,
+    cloud: 0,
+    wet: 0,
+    tide: 0,
+    wind,
+    weather: preset,
+    direction: 110,
+    squall: 0,
+    waveTime: 0,
+    seaAngle: -2.793,
+    hasWeather: false,
+  });
+  S.windV.set(0, 0, 0);
+  S.oceanWind.set(-3, 0, -1);
+  S.cam.set(0, 30, 125);
+  S.playSound = null;
+}
+function simulateWeather(seconds, play = false) {
+  for (let i = 0; i < Math.round(seconds / S.dt); i++) {
+    S.time += S.dt;
+    weatherStep();
+    if (play) {
+      living();
+      physicsFrame();
+    }
+  }
+}
+test("台风海浪在长时间运行和风向突变时保持连续，风停后增水与涌浪缓慢回落", () => {
+  beginWeather(4, 39.6);
+  S.time = 8700;
+  simulateWeather(20);
+  assert(S.tide > 1 && S.oceanWind.length() > 32);
+  const old = waterHeight(119, 87),
+    t = S.waveTime;
+  S.direction = 289;
+  S.time += 0.001;
+  weatherStep(0.001);
+  assert(Math.abs(old - waterHeight(119, 87)) < 0.08);
+  assert(S.waveTime > t && S.waveTime < t + 0.004);
+  S.weather = 0;
+  S.wind = 0;
+  simulateWeather(2);
+  assert(S.gust < 3 && S.oceanWind.length() > 25 && S.tide > 0.9);
+  simulateWeather(65);
+  assert(S.oceanWind.length() < 0.1 && S.tide < 0.02);
+  assert.equal(S.pond, 0);
+});
+test("道路积水分侧排走，落物减慢本侧排水，晴天退水，街道外没有路面积水", () => {
+  beginWeather(2, 9.7);
+  const z = 5,
+    x = road(z);
+  S.roadObstacles = [{ pos: V(x - 11, 0, z), size: V(4, 1, 6) }];
+  simulateWeather(11);
+  const wet = roadDepth(x - 10, z);
+  assert(wet > roadDepth(x + 10, z) + 0.02);
+  assert.equal(roadDepth(x + 18, z), 0);
+  S.roadObstacles = [];
+  S.weather = 0;
+  simulateWeather(35);
+  assert.equal(roadDepth(x - 10, z), 0);
+  clearRunoff();
+  assert.equal(S.pond, 0);
+  assert(!U.roadWater.value.image.data.some((x) => x > 0));
+});
+test("普通降雨只使车辆减速，遮挡区风压小于海岸，风雨不会凭空生成碎片", () => {
+  beginWeather(2, 9.7);
+  simulateWeather(9, true);
+  assert(
+    S.traffic.some(
+      (c) => !c.braking && c.depth > 0.005 && c.actualSpeed < c.v * 0.84,
+    ),
+  );
+  assert.equal(S.damage, 0);
+  assert.equal(S.actors.length + S.rests.length, 0);
+  assert(S.trees.every((t) => !t.dead) && S.poles.every((p) => !p.wrecked));
+  S.windV.set(-35, 0, 0);
+  assert(exposure(tower.x - tower.w * 0.5 - 5, 4, tower.z) < 0.7);
+  assert.equal(exposure(185, 4, 50), 1);
+  whirlwind(V(492, 0, 192), 1);
+  assert.equal(S.actors.length, 0);
+});
+test("台风按持续受力倒树折杆，表皮脱落保持原面积，只有破坏过的部位失去表层", () => {
+  beginWeather(4, 39.6);
+  simulateWeather(2, true);
+  assert.equal(S.stormLoss.trees + S.stormLoss.panels, 0);
+  simulateWeather(18, true);
+  const { trees, posts, panels } = S.stormLoss;
+  assert(trees > 8 && trees < S.trees.length * 0.15 && panels > 0 && posts > 0);
+  assert(
+    S.trees
+      .filter((t) => t.windfall)
+      .every((t) => t.dead && Math.sin(t.fall) < 0),
+  );
+  assert(S.roadObstacles.length > 0 && S.traffic.some((c) => c.braking));
+  assert(S.soil > 0.5 && S.pond > 0.08);
+  assert.equal(
+    S.houses.reduce((s, b) => s + b.shed, 0),
+    panels,
+  );
+  for (const b of S.houses) if (b.structure) budget(b);
+  resetPhysics();
+  assert.deepEqual(S.stormLoss, { trees: 0, posts: 0, panels: 0 });
+  assert.equal(
+    S.damage +
+      S.soil +
+      S.pond +
+      S.actors.length +
+      S.afloat.length +
+      S.rests.length,
+    0,
+  );
+  assert(
+    S.trees.every((t) => !t.dead && !t.stress) &&
+      S.poles.every((p) => !p.wrecked && !p.stress),
+  );
+  assert(S.houses.every((b) => !b.structure && !b.shed));
+});
+test("台风中的断树只会碰到树干覆盖的近车，重复接触不复制车辆", () => {
+  beginWeather(4, 39.6);
+  const car = S.traffic[0],
+    x = S.carX(car),
+    z = car.z;
+  const trunk = { x: x + 4, z, fall: -Math.PI * 0.5, h: 7 };
+  S.treeContact(trunk);
+  const n = S.actors.filter((a) => a.car).length;
+  assert(car.disabled && n >= 1);
+  S.treeContact(trunk);
+  assert.equal(S.actors.filter((a) => a.car).length, n);
+  resetPhysics();
+  assert(!car.disabled);
+});
+test("天气闪电先亮后响，延迟按距离计算，暂停时不推进，重建清除待播雷声和水雾", () => {
+  beginWeather(3, 28.6);
+  setupStorm();
+  const sounds = [];
+  S.playSound = (type, pos) => {
+    if (type === "thunder") sounds.push(pos);
+  };
+  S.thunderAt = 0.01;
+  S.time = 0.05;
+  thunderFrame();
+  assert(S.flash > 0.48);
+  for (let i = 0; i < 12; i++) thunderFrame();
+  assert.equal(sounds.length, 0);
+  for (let i = 0; i < 38 && !sounds.length; i++) {
+    S.time += 0.05;
+    thunderFrame();
+  }
+  assert.equal(sounds.length, 1);
+  assert(Math.abs(S.time - 0.05 - sounds[0].distanceTo(S.cam) / 343) < 0.051);
+  S.time += 12;
+  thunderFrame();
+  resetPhysics();
+  S.time += 2;
+  thunderFrame();
+  sprayFrame();
+  assert.equal(sounds.length, 1);
+  assert.equal(S.flash, 0);
+  S.playSound = null;
+});
+test("龙卷风移入镇区时破坏集中于路径附近，离开后构件受重力下落", () => {
+  beginWeather(0, 3.2);
+  const b = S.houses.find((o) => o.villa && o.h >= 7);
+  const at = V(b.x, 0, b.z);
+  whirlwind(at, 1);
+  assert(b.structure && b.loss > 0);
+  assert(
+    S.houses.some(
+      (h) => Math.hypot(h.x - b.x, h.z - b.z) > 154 && !h.structure,
+    ),
+  );
+  for (const h of S.houses) if (h.structure) budget(h);
+  for (let i = 0; i < 6; i++) {
+    attract(at, 72);
+    advance(1);
+  }
+  for (const a of S.actors)
+    assert(Number.isFinite(a.pos.y) && a.velocity.length() < 130);
+  const old = S.actors.find((a) => !a.dead && a.pos.y > 5 && a.velocity.y > 0);
+  if (old) {
+    const vy = old.velocity.y;
+    advance(2);
+    if (!old.dead) assert(old.velocity.y < vy);
+  }
+  resetPhysics();
+  assert.equal(S.actors.length + S.rests.length, 0);
+});
+
+import {
+  ambience,
+  reflections,
+  obstruction,
+  fallingMass,
+} from "./src/acoustics.js";
+
+test("建筑遮声随现存楼体变化，跨过屋顶可恢复直达声", () => {
+  beginWeather(0, 3.2);
+  const old = S.grid;
+  const wall = { x: 22, z: 0, w: 12, d: 6, h: 36, top: 36 };
+  S.grid = new Map([[64 * 2048, [wall]]]);
+  try {
+    const ear = V(0, 3, 0),
+      right = V(1, 0, 0),
+      source = V(46, 3, 0);
+    assert(obstruction(source, ear) > 0.55);
+    assert.equal(obstruction(V(46, 60, 0), V(0, 60, 0)), 0);
+    const reflectionsA = reflections(ear, right);
+    assert(reflectionsA.right > reflectionsA.left);
+    const turned = reflections(ear, right.clone().negate());
+    close(turned.left, reflectionsA.right, "turning swaps reflection channels");
+    wall.top = wall.h = 0;
+    assert.equal(obstruction(source, ear), 0);
+    assert.equal(reflections(ear, right).density, 0);
+  } finally {
+    S.grid = old;
+  }
+});
+test("浪声和排水声跟随站位、朝向、雨量和高度变化", () => {
+  beginWeather(4, 39.6);
+  simulateWeather(8);
+  const room = { left: 0.42, right: 0.06, density: 0.39 },
+    right = V(1, 0, 0);
+  S.cam.set(road(22) + 4, 2, 22);
+  const street = ambience(right, room);
+  const opposite = ambience(right.clone().negate(), room);
+  assert(street.surf[1] > 0 && opposite.surf[1] < 0 && street.wind[1] > 0);
+  S.cam.set(road(22) + 4, 136, 22);
+  const high = ambience(right, room);
+  assert.equal(high.drains[0], 0);
+  assert(street.surf[0] > high.surf[0] && street.drains[0] > 0.05);
+  S.cam.set(coast(22), 2, 22);
+  const beach = ambience(right, room);
+  assert(beach.surf[0] > street.surf[0]);
+  assert(beach.drains[0] < street.drains[0]);
+});
+test("坍塌低频只来自运动中的结构，跟随速度、规模、距离与方位", () => {
+  const slab = {
+    pos: V(32, 10, 0),
+    velocity: V(0, -8, 0),
+    data: { collapse: true, parts: new Array(15) },
+  };
+  const signal = (a) => fallingMass(a, V(), V(1, 0, 0));
+  const [level, pan, frequency] = signal([slab]);
+  assert(level > 0 && pan > 0);
+  assert(signal([slab, slab])[0] > level);
+  assert.equal(
+    signal([
+      { ...slab, dead: true },
+      { ...slab, velocity: V() },
+      { ...slab, data: { ...slab.data, sheet: true } },
+    ])[0],
+    0,
+  );
+  slab.pos.x = -244;
+  assert(signal([slab])[0] < level && signal([slab])[1] < 0);
+  assert(signal([{ ...slab, velocity: V(0, -12, 0) }])[2] > frequency);
+  assert(
+    signal([{ ...slab, bridge: "桥面", size: V(20, 1, 7), data: null }])[0] > 0,
+  );
+});
+test("声音包覆盖天气、脚步、树木、不同材质和结构低频，无外部音源依赖", () => {
+  const files = fs.readdirSync("audio").filter((f) => f.endsWith(".mp3"));
+  assert(files.length >= 71);
+  for (const key of [
+    "landslide",
+    "breakA",
+    "breakB",
+    "trunkA",
+    "trunkB",
+    "bough",
+    "tyreA",
+    "tyreB",
+    "breakerA",
+    "breakerB",
+    "flintA",
+    "flintB",
+    "wadeA",
+    "wadeB",
+    "poolA",
+    "poolB",
+    "funnel",
+    "thunder",
+    "nearThunder",
+    "farThunder",
+    "drains",
+    "buffet",
+  ])
+    assert(fs.statSync("audio/" + key + ".mp3").size > 3500);
+  for (const name of ["acoustics", "audio", "soundstage"])
+    assert(
+      !/\b(fetch|createOscillator)\s*\(/.test(
+        fs.readFileSync("src/" + name + ".js", "utf8"),
+      ),
+    );
+});
+
+import { buckle, settlement } from "./src/physics.js";
+import { attachedMass, partMass, spreadLoad } from "./src/bearing.js";
+import { materialMass, memberShapes } from "./src/members.js";
+import { simulationTime, observationCamera } from "./src/observation.js";
+const testBlock = () =>
+  new Structure({
+    ...S.houses.find((b) => b.style === "glass"),
+    w: 25,
+    d: 25,
+    h: 56,
+    shellH: 56,
+    tower: false,
+    landmark: false,
+    structure: null,
+  });
+
+test("偏心载荷跟随剩余支撑。镜像受损时偏转相反，对称下沉时不附加横向初速", () => {
+  const slopes = [];
+  for (const sign of [-1, 0, 1]) {
+    const st = testBlock();
+    for (const c of st.cells)
+      if (c.base)
+        c.soil =
+          sign === 0
+            ? 0.34
+            : Math.max(0.03, 0.38 - (sign * c.point.x) / st.b.w);
+    assert(!st.balance().length);
+    assert(st.pending.length > 0 && st.hinge);
+    const q = st.hinge;
+    const body = st.cells.filter((c) => c.base);
+    if (sign !== 0) {
+      assert(q.tx * sign > 0);
+      assert(body.some((c) => Math.abs(c.moment) > 0.1));
+      close(
+        body.reduce((v, c) => v + c.moment, 0),
+        0,
+        "moment correction conserves weight",
+      );
+    }
+    st.progress(0.04);
+    assert(st.bend.sink > 0);
+    slopes.push(st.bend.tiltX);
+  }
+  assert(slopes[0] < 0 && slopes[2] > 0);
+  assert(Math.abs(slopes[1]) < 1e-8);
+  close(-slopes[0], slopes[2], "mirrored rotations");
+});
+
+test("重物只向仍在的相邻支承传力，移走后超载消除", () => {
+  const st = testBlock();
+  const top = st.cells.find((c) => c.j === st.ny - 1 && c.i === 1 && c.k === 1);
+  const p = top.point.clone().add(st.pos);
+  p.y += st.dy * 0.5;
+  st.take(top, true);
+  st.balance();
+  assert(!st.pending.length);
+  const loads = new Map();
+  spreadLoad(st, p, 160, loads);
+  assert(!loads.has(top) && loads.size > 1);
+  close(
+    [...loads.values()].reduce((v, x) => v + x, 0),
+    160,
+    "force transfer",
+  );
+  for (const [c, f] of loads) c.extra = f;
+  st.balance();
+  assert(st.pending.length > 0 && st.hinge);
+  for (const c of loads.keys()) c.extra = 0;
+  st.balance();
+  assert(!st.pending.length);
+});
+
+test("外墙二次切开、楼板和立柱拆分后质量守恒", () => {
+  const st = testBlock(),
+    c = st.cells.find((c) => c.skin && area(c.skin) > 4);
+  const before = attachedMass(c);
+  const patch = st.take(c, false);
+  const panes = cleave(patch).flatMap((p) => cleave(p));
+  assert(panes.length >= 2);
+  close(
+    attachedMass(c) + panes.reduce((s, p) => s + partMass(p), 0),
+    before,
+    "pane mass",
+  );
+  const frame = st.take(c, true);
+  const deck = { ...frame, mode: "deck" },
+    post = { ...frame, mode: "post", frame: false };
+  close(
+    materialMass([patch, frame]),
+    materialMass([...panes, post, deck]),
+    "partition mass",
+  );
+  assert(partMass(post) > 0 && partMass(post) < partMass(deck));
+});
+
+test("同一断口重摔比轻碰破坏范围大，裂纹不会隔空越过已经断开的连接", () => {
+  const st = testBlock(),
+    parts = st.cells.map((c) => ({ c, frame: true, skin: c.skin }));
+  const at = parts[0].c.point;
+  const largest = (speed) =>
+    Math.max(
+      ...crushPortions(parts, at, false, speed, V(0, 1, 0)).map(
+        (g) => g.length,
+      ),
+    );
+  assert.equal(largest(2), parts.length);
+  assert(largest(9) > largest(18));
+  for (const edge of parts[0].c.links) edge.broken = true;
+  const p = crushPortions(parts, at, false, 22);
+  assert.equal(p[0].length, 1);
+  assert.equal(p[1].length, parts.length - 1);
+  assert.equal(new Set(p.flat()).size, parts.length);
+});
+
+test("受压后的柱脚折弯并缩短碰撞范围。远处构件、楼板和总质量保留", () => {
+  const st = testBlock(),
+    floor = st.cells.filter((c) => c.j === 0);
+  const parts = floor.map((c) => ({ c, frame: true, skin: c.skin }));
+  const origin = floor[0].point.clone();
+  origin.y = 0;
+  const mass = materialMass(parts);
+  const height = () =>
+    memberShapes(st, parts, V(), V(st.b.w, st.dy, st.b.d), false).at(1).size.y;
+  const h0 = height();
+  assert.equal(buckle(parts, origin, 3), false);
+  assert.equal(buckle(parts, origin, 16), true);
+  assert(parts[0].crush > 0.2 && !parts.at(-1).crush);
+  close(mass, materialMass(parts), "folded mass");
+  assert(height() < h0 * 0.8);
+  const g = new Batch();
+  drawPart(g, parts[0]);
+  assert(g.p.every(Number.isFinite));
+  assert.equal(buckle(parts, origin, 16), false);
+});
+
+test("缓存表皮与原网格一致，连续沉降只更新顶点，断裂后更新拓扑", () => {
+  const st = testBlock();
+  const b = st.b;
+  for (const c of st.cells) if (c.base) c.soil = 0.29;
+  st.balance();
+  st.progress(0.0333);
+  const expected = new Batch().base(b.x, 0, b.z);
+  st.draw(expected);
+  const packet = new Batch().base(b.x, 0, b.z);
+  st.draw(packet, true);
+  assert.equal(expected.idx.length, packet.idx.length);
+  assert.equal(expected.t.length, packet.t.length);
+  assert(Math.abs(area(packet) / area(expected) - 1) < 1e-4);
+  const geo = packet.geo();
+  b.block = st.cachedBlock = { list: [b], mesh: { geometry: geo } };
+  const base = geo.attributes.position.array.slice();
+  st.progress(0.0333);
+  assert(st.poseOnly());
+  assert(
+    geo.attributes.position.array.some((p, i) => Math.abs(p - base[i]) > 0.001),
+  );
+  assert.equal(geo.index.count, packet.idx.length);
+  assert(geo.attributes.position.array.every(Number.isFinite));
+  const c = st.cells.find((c) => c.skin);
+  st.take(c, true);
+  st.balance();
+  const cut = new Batch().base(b.x, 0, b.z);
+  st.draw(cut, true);
+  assert.notEqual(cut.idx.length, packet.idx.length);
+  geo.dispose();
+});
+
+test("演示镜头横竖屏均能看到主塔，慢放只改变累计时间", () => {
+  for (const aspect of [16 / 9, 1, 9 / 19.5]) {
+    const [eye, yaw, pitch] = observationCamera(tower, aspect);
+    const cam = new T.PerspectiveCamera(
+      52 + Math.min(24, Math.max(0, (1.1 - aspect) * 36)),
+      aspect,
+      0.28,
+      3800,
+    );
+    cam.position.copy(eye);
+    cam.rotation.set(pitch, -yaw, 0, "YXZ");
+    cam.updateMatrixWorld();
+    for (const y of [2, tower.h * 0.54, tower.h]) {
+      const p = V(tower.x, y, tower.z).project(cam);
+      assert(
+        Math.abs(p.x) < 0.85 && Math.abs(p.y) < 0.91 && p.z >= 0 && p.z < 1,
+      );
+    }
+  }
+  close(
+    simulationTime(0.04, true) * 4,
+    simulationTime(0.04, false),
+    "time scale",
+  );
+});
+
+test("地基沉降由受力触发。楼体先变形再脱离、压折和碰撞，重建后清空全部残骸", () => {
+  beginWeather(0, 0);
+  const b = tower;
+  S.cam.copy(observationCamera(b, 16 / 9)[0]);
+  assert(settlement());
+  assert(!settlement());
+  const st = b.structure;
+  assert(
+    st.pending.length && !S.actors.length && st.cells.every((c) => c.frame),
+  );
+  advance(4);
+  assert(st.bend?.sink > 0 && st.bend.tiltX > 0);
+  assert(b.top === b.h);
+  let arm = 0,
+    folded = false,
+    impulse = false;
+  for (let i = 0; i < 320; i++) {
+    advance(1);
+    for (const a of S.actors) {
+      if (a.data?.b !== b) continue;
+      if (a.data.parts.length > 100) arm = Math.max(arm, a.pos.x - b.x);
+      if (!folded) folded = a.data.parts.some((p) => p.crush > 0);
+      if (a.age < 0.14 && a.data.parts.length > 300 && a.velocity.y > 2)
+        impulse = true;
+      assert(Number.isFinite(a.pos.y));
+    }
+    if (i === 41) budget(b);
+  }
+  assert(arm > 25 && folded && !impulse);
+  assert(S.houses.some((h) => h !== b && h.loss > 0));
+  const sleeping = S.rests.filter((a) => a.parked);
+  assert(sleeping.length > 0 && sleeping.every((a) => a.body.isValid()));
+  resetPhysics();
+  assert(sleeping.every((a) => !a.body.isValid()));
+  assert(!b.structure && !b.settled && S.actors.length + S.rests.length === 0);
+  assert(settlement());
+  resetPhysics();
+});
+
+function trackDescent(b) {
+  const lowest = new Map();
+  return () => {
+    for (const a of S.actors) {
+      if (a.data?.b !== b || a.dead) continue;
+      const y = a.body.worldCom().y;
+      const limit = lowest.get(a) ?? y;
+      assert(y <= limit + 0.0081, "构件重心不应持续向上回弹");
+      assert(a.body.linvel().y <= 1e-5, "碰撞或分离给了构件向上的速度");
+      lowest.set(a, Math.min(limit, y));
+    }
+    return lowest.size;
+  };
+}
+
+test("住宅的框架和外墙脱落、落地和再次受损时保持下落或静止，允许侧向滑动", () => {
+  beginWeather(0, 0);
+  S.dt = 1 / 60;
+  const b = S.houses.find((o) => o.villa);
+  S.cam.set(b.x + 41, b.h * 0.37, b.z + 75);
+  const at = V(b.x, 1.3, b.z);
+  const sample = trackDescent(b);
+  strike(at, 25, 48);
+  const members = S.actors.filter((a) => a.data?.b === b);
+  assert(members.some((a) => a.data.sheet));
+  assert(members.some((a) => !a.data.sheet && a.data.parts.length >= 7));
+  assert(members.some((a) => Math.abs(a.body.linvel().x) > 0.3));
+  assert(sample() > 0);
+  let falling = false;
+  for (let i = 0; i < 240; i++) {
+    if (i === 46 || i === 188) {
+      strike(at, 25, 33);
+      sample();
+    }
+    advance(1);
+    sample();
+    if (
+      S.actors.some(
+        (a) => a.data?.b === b && !a.data.sheet && a.body.linvel().y < -1,
+      )
+    )
+      falling = true;
+  }
+  assert(falling);
+  resetPhysics();
+});
+
+test("高楼倾覆、碰撞及二次断裂时每块构件的重心不反弹，低帧率下仍然下沉", () => {
+  beginWeather(0, 0);
+  const b = tower;
+  S.cam.copy(observationCamera(b, 16 / 9)[0]);
+  const sample = trackDescent(b);
+  assert(settlement());
+  // Follow the original roof, including transfers to newly split bodies.
+  // The COM of the largest remaining body changes when it sheds its base.
+  let roof,
+    startY,
+    height,
+    transfers = 0,
+    previous;
+  for (let i = 0; i < 150; i++) {
+    advance(1);
+    sample();
+    for (const a of S.actors) {
+      if (a.data?.b !== b || a.data.sheet) continue;
+      if (!roof && a.data.parts.length > 300) {
+        const members = a.data.parts.filter((p) => p.frame);
+        const top = Math.max(...members.map((p) => p.c.point.y));
+        roof = members
+          .filter((p) => p.c.point.y === top)
+          .sort((l, r) => l.c.point.lengthSq() - r.c.point.lengthSq())[0].c;
+      }
+      const part = roof && a.data.parts.find((p) => p.c === roof && p.frame);
+      if (!part) continue;
+      height = displaced(part.c.point.clone(), part.bend)
+        .sub(a.data.pivot)
+        .applyQuaternion(a.mesh.quaternion)
+        .add(a.pos).y;
+      startY ??= height;
+      if (previous && previous !== a) transfers++;
+      previous = a;
+      break;
+    }
+  }
+  assert(
+    transfers > 1 && height < startY - 1,
+    JSON.stringify({ transfers, startY, height }),
+  );
+  assert(sample() > 15);
+  resetPhysics();
+});
+
+test("风暴仍可卷起轻质外墙，主体框架不会随之弹起", () => {
+  beginWeather(0, 3.2);
+  const b = S.houses.find((o) => o.villa && o.h >= 7);
+  const at = V(b.x, 0, b.z);
+  S.cam.set(b.x, 20, b.z + 41);
+  strike(V(b.x, 1.3, b.z), 25, 48);
+  whirlwind(at, 1);
+  let raised = false,
+    heavy = false;
+  for (let i = 0; i < 8; i++) {
+    attract(at, 72);
+    advance(1);
+    for (const a of S.actors) {
+      if (!a.data) continue;
+      if (a.data.sheet) {
+        if (a.body.linvel().y > 0.2) raised = true;
+      } else {
+        heavy = true;
+        assert(a.body.linvel().y <= 1e-5);
+      }
+    }
+  }
+  assert(raised && heavy);
+  resetPhysics();
+});
+
+import {
+  gateZ,
+  gateHeight,
+  stepSurge,
+  startSurge,
+  toggleGate,
+  newSurge,
+  tidePulse,
+  clearSurge,
+  floodDepth,
+  goal,
+  clockStep,
+  rows,
+  columns,
+  surgeCell,
+} from "./src/surge.js";
+import { watchCoast } from "./src/surgeDesk.js";
+import { renderSurge } from "./src/surgeArt.js";
+
+test("准备期间可调闸，计时和海面不动，第三段自动换下最早选中的一段", () => {
+  beginWeather(0, 0);
+  const s = newSurge(true, () => 0.314);
+  assert(!toggleGate(-1) && !toggleGate(5));
+  toggleGate(3);
+  toggleGate(1);
+  stepSurge(0.9);
+  assert(s.gates[3] > 0.3 && s.gates[3] < 0.65);
+  stepSurge(2);
+  assert.equal(gateHeight(s, 1), 6.65);
+  assert.equal(s.time, 0);
+  assert.equal(s.injected, 0);
+  assert.equal(U.tidalStrength.value, 0);
+  assert.equal(S.actors.length, 0);
+  assert(startSurge() && !startSurge());
+  toggleGate(4);
+  assert.deepEqual(s.selected, [1, 4]);
+  for (let i = 0; i < 61; i++) {
+    stepSurge(clockStep);
+    assert(s.gates.reduce((a, b) => a + b, 0) <= 2.00001);
+  }
+  assert(s.gates[4] === 1 && s.gates[3] === 0);
+  assert.equal(s.injected, 0);
+  clearSurge();
+});
+
+test("外海波峰随时间靠岸，船只跟随同一高度，水浪抵达前道路保持干燥", () => {
+  beginWeather(0, 0);
+  const s = newSurge(false);
+  const z = gateZ(1),
+    x = road(z) + 20;
+  const prior = waterHeight(x + 63, z);
+  stepSurge(4);
+  assert(waterHeight(x + 63, z) > prior + 5);
+  assert(tidePulse(x, z) <= 0 && roadDepth(x - 15, z) === 0);
+  assert.equal(floodDepth(x - 15, z), 0);
+  assert.equal(s.washed + s.bent + s.facades, 0);
+  stepSurge(3);
+  assert(tidePulse(x + 63, z) < tidePulse(x, z));
+  assert(tidePulse(x, z) > 6);
+  assert(s.injected > 0);
+  assert.equal(surgeCell(-900, z), -1);
+  assert.equal(tidePulse(x, 300), 0);
+  living();
+  for (const b of S.boats)
+    if (!b.consumed) {
+      const p = b.m.position;
+      close(p.y, waterHeight(p.x, p.z), "same water for hulls and crests");
+    }
+  clearSurge();
+});
+
+function surgeRun(policy, dt = 1 / 30, tide = 0.1) {
+  S.tide = tide;
+  const s = newSurge(true, () => 0.21);
+  startSurge();
+  const reacted = new Set();
+  for (let frame = 0; frame < Math.round(s.duration / dt); frame++) {
+    if (!reacted.has(s.round) && policy(s)) {
+      const sorted = [0, 1, 2, 3, 4].sort(
+        (a, b) => s.forecasts[b] - s.forecasts[a],
+      );
+      const pair = sorted.slice(0, 2);
+      for (const i of s.selected.slice()) if (!pair.includes(i)) toggleGate(i);
+      for (const i of pair) if (!s.selected.includes(i)) toggleGate(i);
+      reacted.add(s.round);
+    }
+    stepSurge(dt);
+  }
+  assert.equal(s.phase, "result");
+  assert.equal(s.round, 3);
+  assert(!toggleGate(0));
+  return s;
+}
+
+test("通行分来自实测水深和积水时间，及时挡浪优于迟开或始终不换闸", () => {
+  beginWeather(0, 0);
+  const open = surgeRun(() => false);
+  const stationary = surgeRun((s) => s.round === 0);
+  const late = surgeRun((s) => s.timing[s.round] - s.time < 0.38);
+  const early = surgeRun(() => true);
+  assert(
+    early.score > late.score &&
+      late.score > stationary.score &&
+      stationary.score > open.score,
+  );
+  assert(open.score < goal && early.score >= goal);
+  assert(open.injected > early.injected * 8 && open.maxRoad > early.maxRoad);
+  const storm = surgeRun(() => true, 1 / 30, 1.68);
+  assert(storm.score >= goal && storm.injected > early.injected);
+  clearSurge();
+});
+
+test("街区水量守恒，楼体占地阻流，低帧率下相同时间的失分一致，退水后释放网格", () => {
+  beginWeather(0, 0);
+  const slow = surgeRun(() => false, 1 / 20),
+    fast = surgeRun(() => false, 1 / 60);
+  assert.equal(slow.ticks, fast.ticks);
+  assert.equal(slow.score, fast.score);
+  assert.deepEqual(slow.h, fast.h);
+  assert(fast.barrier.some(Boolean));
+  assert(
+    fast.h.every(
+      (v, i) => v >= 0 && Number.isFinite(v) && (!fast.barrier[i] || v === 0),
+    ),
+  );
+  const pool = fast.h.reduce((a, b) => a + b, 0) * 16;
+  close(fast.drained + pool, fast.injected, "volume after internal transfers");
+  const score = fast.score;
+  stepSurge(10);
+  assert.equal(fast.score, score);
+  fast.challenge = false;
+  stepSurge(90);
+  assert(!S.surge);
+  assert.equal(U.tidalStrength.value, 0);
+  assert.equal(floodDepth(0, 0), 0);
+});
+
+test("水能从相邻路段绕到闸后，水量不会凭空增加", () => {
+  beginWeather(0, 0);
+  const s = newSurge(false);
+  // A finite water parcel next to the boundary between two districts.
+  const source = columns * 16 + 3,
+    dry = columns * 15 + 3;
+  s.h[source] = 1.25;
+  stepSurge(0.2);
+  assert(s.h[dry] > 0 && s.h[source] < 1.25);
+  assert(s.inflow.every((v) => v === 0));
+  assert.equal(s.h[(rows - 1) * columns + 3], 0);
+  close(s.h.reduce((a, b) => a + b, 0) * 16 + s.drained, 20, "lateral volume");
+  clearSurge();
+});
+
+test("自由巨浪会冲走车辆、冲倒树木或灯杆，受淹外墙只掉落原有材料，重建后复原", () => {
+  beginWeather(0, 3.2);
+  const s = newSurge(false);
+  S.cam.set(117, 57, 154);
+  renderSurge(s);
+  const mesh = s.view.surface.mesh;
+  simulateWeather(5, true);
+  assert.equal(s.washed + s.bent + s.facades, 0);
+  assert(!S.damage);
+  let falling = 0;
+  for (let i = 0; i < 215; i++) {
+    simulateWeather(0.05, true);
+    for (const a of S.actors)
+      if (a.data) {
+        falling++;
+        assert(a.body.linvel().y <= 1e-5);
+      }
+    if (i === 90) {
+      renderSurge(s);
+      assert(mesh.visible);
+      assert(mesh.geometry.attributes.position.array.every(Number.isFinite));
+    }
+  }
+  assert(s.washed > 0 && s.bent > 0 && s.facades > 0 && falling > 0);
+  assert(S.houses.some((h) => h.loss > 0));
+  for (const b of S.houses) if (b.structure) budget(b);
+  resetPhysics();
+  assert(!mesh.parent && !S.surge);
+  assert(S.traffic.every((c) => !c.disabled));
+  assert(S.actors.length + S.rests.length + S.damage === 0);
+});
+
+test("海堤全景在宽屏、竖屏和横屏中按从左到右的顺序显示全部五个闸位", () => {
+  for (const aspect of [320 / 720, 390 / 844, 768 / 1024, 1360 / 820, 21 / 9]) {
+    const fov = 52 + Math.min(24, Math.max(0, (1.1 - aspect) * 36));
+    const camera = new T.PerspectiveCamera(fov, aspect, 0.28, 3800);
+    const [eye, yaw, pitch] = watchCoast(aspect);
+    camera.position.copy(eye);
+    camera.rotation.set(pitch, -yaw, 0, "YXZ");
+    camera.updateMatrixWorld();
+    let prev = -1;
+    for (let i = 0; i < 5; i++) {
+      const z = gateZ(i);
+      const screen = V(road(z) + 20, 2, z).project(camera);
+      assert(
+        screen.x > prev + 0.1 &&
+          Math.abs(screen.x) < 0.91 &&
+          Math.abs(screen.y) < 0.2,
+      );
+      prev = screen.x;
+    }
+  }
+});
