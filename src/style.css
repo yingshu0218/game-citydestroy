@@ -1215,6 +1215,7 @@ input {
   width: 1.13em;
   height: 1.13em;
 }
+#homeTeam #watchFleet:hover,
 #homeTeam #watch:hover,
 #homeTeam #protect:hover {
   background: #527b9d88;
@@ -1225,6 +1226,41 @@ input {
 #counts {
   font-weight: 550;
   font-variant-numeric: tabular-nums;
+}
+#wave {
+  font-variant-numeric: tabular-nums;
+}
+#raid .raidLine #chase {
+  margin-left: auto;
+}
+@media (max-width: 399px) {
+  #homeTeam {
+    gap: .24em;
+    letter-spacing: 0;
+  }
+  #raid #homeTeam button {
+    padding: 0 .38em;
+  }
+  #raid b {
+    padding-left: .55em;
+    margin-left: .32em;
+  }
+  #raid strong svg, #protect svg {
+    display: none;
+  }
+}
+@media (max-width: 334px) {
+  #homeTeam {
+    flex-wrap: wrap;
+  }
+  #counts {
+    order: 1;
+    width: 100%;
+    text-align: center;
+  }
+  #raid {
+    width: calc(100vw - 12px);
+  }
 }
 #locationList {
   max-height: min(65vh, 36em);

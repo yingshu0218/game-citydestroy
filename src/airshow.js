@@ -1,43 +1,68 @@
 import { S, T, V, PI, rnd, clamp } from "./core.js";
 import { shuffled } from "./districts.js";
 
-// Choreograph long continuous passes over the fictional skyline. Pairs
-// share the broad curve of their turn, with a stagger and a small offset.
+// Six cinematic cuts share one game-time clock. Staggered entries keep
+// the outgoing group visible while the next one crosses the bay.
+export const formations = [];
+for (const heavy of [true, false]) {
+  for (let wave = 0; wave < 3; wave++) {
+    const start = heavy ? 11.2 + wave * 6.1 : 30.3 + wave * 4.7;
+    const span = heavy ? 13.25 : 8.3;
+    const count = heavy ? 3 : 5;
+    const stagger = heavy ? 0.49 : 0.2;
+    formations.push({
+      heavy,
+      wave,
+      start,
+      count,
+      span,
+      stagger,
+      cut: start + (heavy ? 1.55 : 1.12),
+      end: start + span + Math.ceil((count - 1) / 2) * stagger + 0.064,
+    });
+  }
+}
+export const followEnd =
+  formations.at(-1).start + formations.at(-1).span - 0.65;
+export const showEnd = Math.ceil(formations.at(-1).end + 0.5);
+export function currentFormation(t) {
+  let result = null;
+  for (const f of formations) if (t >= f.cut) result = f;
+  return result;
+}
 export function routes(focus) {
-  const zones = shuffled([rnd(-86, 137), rnd(-399, -240), rnd(-711, -572)]);
+  const zones = shuffled([rnd(-86, 115), rnd(-399, -240), rnd(-674, -546)]);
   const first = zones.reduce((a, b) =>
     Math.abs(a - focus.z) < Math.abs(b - focus.z) ? a : b,
   );
   const order = [first, ...zones.filter((v) => v !== first)];
+  const low = shuffled(order);
   const list = [];
-  const bend = (z, i, heavy) => ({
-    z,
-    x: rnd(-265, -186),
-    slope: rnd(-0.36, 0.36),
-    bow: (i % 2 ? -1 : 1) * rnd(heavy ? 34 : 73, heavy ? 67 : 110),
-    twist: rnd(-64, 64),
-    reach: rnd(1440, 1610),
-    level: rnd(heavy ? 94 : 51, heavy ? 124 : 72),
-  });
-  for (let i = 0; i < 3; i++) {
-    list.push({
-      ...bend(order[i], i, true),
-      heavy: true,
-      span: 10.72 + 0.06 * i,
-      start: 11.2 + i * 0.38,
-    });
-  }
-  for (const [i, z] of shuffled(order).entries()) {
-    const pair = bend(z, i, false);
-    for (let j = 0; j < 2; j++)
+  for (const formation of formations) {
+    const { heavy, wave, count, start, stagger, span } = formation;
+    const z = (heavy ? order : low)[wave];
+    const bend = {
+      x: rnd(-258, -192),
+      slope: rnd(-0.29, 0.29),
+      bow: (wave % 2 ? -1 : 1) * rnd(heavy ? 55 : 73, heavy ? 84 : 110),
+      twist: rnd(-54, 54),
+      reach: rnd(1490, 1610),
+    };
+    const level = heavy ? rnd(278, 310) : rnd(46, 59);
+    for (let seat = 0; seat < count; seat++) {
+      const row = Math.ceil(seat / 2),
+        side = seat % 2 ? -1 : 1;
       list.push({
-        ...pair,
-        z: z + (j ? 1 : -1) * rnd(24, 44),
-        level: pair.level + j * 16,
-        heavy: false,
-        start: 17.45 + i * 2.35 + j * 0.21,
-        span: 7.46 + j * 0.14,
+        ...bend,
+        heavy,
+        wave,
+        seat,
+        span,
+        start: start + row * stagger + (seat % 2) * 0.064,
+        z: z + row * side * (heavy ? 88 : 45),
+        level: level + row * (heavy ? 12 : 6) + side * (heavy ? 5 : 3),
       });
+    }
   }
   return list;
 }
@@ -62,7 +87,7 @@ export function flightCurve(route) {
     );
     let h =
       level +
-      (heavy ? 95 : 147) * u * u +
+      (heavy ? 34 : 147) * u * u +
       (heavy ? 7 : 13) * Math.sin(PI * (u + 0.3));
     for (const b of S.houses) {
       if (
@@ -178,7 +203,7 @@ export function followFlight() {
   const ev = S.invasion;
   if (!ev || S.mode || S.paused) return;
   if (ev.follow) return leaveFlight(true);
-  if (ev.time > 29.3) return;
+  if (ev.time >= followEnd) return;
   S.release();
   ev.follow = { pos: S.cam.clone(), yaw: S.yaw, pitch: S.pitch, active: false };
 }
@@ -187,30 +212,42 @@ export function spectatorFrame() {
     home = ev?.follow;
   if (!home || S.mode) return;
   const t = ev.time + S.dt;
-  if (t < 12.62) return;
-  if (t > 29.33) return leaveFlight(true);
+  const f = currentFormation(t);
+  if (!f) return;
+  if (t >= followEnd) return leaveFlight(true);
   if (!home.active) {
     home.pos.copy(S.cam);
     home.yaw = S.yaw;
     home.pitch = S.pitch;
     home.active = true;
   }
-  const i = t < 20.02 ? 0 : t < 22.49 ? 3 : t < 24.99 ? 5 : 7;
-  const plane = ev.planes[i],
-    k = (t - plane.start) / plane.span;
+  const plane = ev.planes.find(
+    (p) => p.wave === f.wave && p.heavy === f.heavy && p.seat === 0,
+  );
+  const k = (t - plane.start) / plane.span;
   const { pos, dir } = flightPose(plane, k),
     right = V().crossVectors(dir, UP).normalize();
-  const back = plane.heavy ? 24 + 64 * (k - 0.5) : 32;
-  const lateral = plane.heavy ? 63 : 36;
+  // The camera starts above the group, then eases into a closer view.
+  const u = clamp((t - f.cut - 1.36) / (f.heavy ? 3.6 : 2.96), 0, 1);
+  const fade = u * u * (3 - 2 * u);
+  const narrow = clamp((1.1 - S.camera.aspect) * 1.6, 0, 1);
+  const sign = f.wave === 1 ? 1 : -1;
+  const wide = f.wave === 1 ? 1 : 1 - fade;
+  const back =
+    (f.heavy ? 60 + 212 * wide : 34 + 216 * wide) * (1 + narrow * 0.68);
+  const side = f.heavy ? 62 - 46 * wide : 30 - 20 * wide;
   S.cam
     .copy(pos)
     .addScaledVector(dir, -back)
-    .addScaledVector(right, (i === 5 ? 1 : -1) * lateral);
-  S.cam.y += plane.heavy ? 28 : 20;
+    .addScaledVector(right, sign * side);
+  S.cam.y +=
+    (f.heavy ? 56 + 102 * wide : 35 + 112 * wide) +
+    narrow * (f.heavy ? 33 : 18);
   const aim = pos
     .clone()
-    .addScaledVector(dir, plane.heavy ? 8 : 5)
-    .sub(S.cam);
+    .addScaledVector(dir, f.heavy ? 6 - 40 * wide : 4 - 42 * wide);
+  aim.y -= f.heavy ? 13 : 3;
+  aim.sub(S.cam);
   S.yaw = Math.atan2(aim.x, -aim.z);
   S.pitch = Math.atan2(aim.y, Math.hypot(aim.x, aim.z));
   S.cameraDirty = true;

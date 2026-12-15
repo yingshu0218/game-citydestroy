@@ -16,7 +16,8 @@ import {
   PI,
 } from "./core.js";
 import {
-  hazeFleet,
+  Ribbons,
+  shellTail,
   panorama,
   SkyTrails,
   trailLifetime,
@@ -26,7 +27,14 @@ import {
   localLight,
 } from "./horizon.js";
 import { Districts } from "./districts.js";
-import { routes, flightCurve, flightPose, leaveFlight } from "./airshow.js";
+import {
+  routes,
+  flightCurve,
+  flightPose,
+  leaveFlight,
+  formations,
+  showEnd,
+} from "./airshow.js";
 import { strike, cloud } from "./physics.js";
 import { waterHeight } from "./weather.js";
 import {
@@ -39,7 +47,13 @@ import {
 // A single game-time clock owns the entire scripted event. No browser
 // timeouts, including for the last projectiles in flight.
 export const phaseNames = ["舰队齐射", "密集弹雨", "轰炸机群", "战机扫射"];
-export const cuts = [0, 4.85, 14.78, 20.1, 30.5];
+export const cuts = [
+  0,
+  4.85,
+  formations[0].cut,
+  formations.find((f) => !f.heavy).cut,
+  showEnd,
+];
 export const duration = cuts[4];
 const WARM = 0xff782b,
   HOT = 0xffdb73;
@@ -78,64 +92,6 @@ export function frameInvasion() {
   panorama(ev);
 }
 
-// A pair of shared dynamic ribbons handles all brief glowing trails and
-// lingering vapour. No stones, glass or other solid debris are created here.
-class Ribbons {
-  constructor(parent, light) {
-    const geo = new T.BufferGeometry(),
-      cap = 4096 * 6;
-    this.xyz = new T.BufferAttribute(new Float32Array(cap * 3), 3).setUsage(
-      T.DynamicDrawUsage,
-    );
-    this.rgba = new T.BufferAttribute(new Float32Array(cap * 4), 4).setUsage(
-      T.DynamicDrawUsage,
-    );
-    geo.setAttribute("position", this.xyz);
-    geo.setAttribute("tint", this.rgba);
-    this.n = 0;
-    this.mesh = new T.Mesh(
-      geo,
-      new T.ShaderMaterial({
-        vertexShader: `attribute vec4 tint;varying vec4 col;
-        void main(){col=tint;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
-        fragmentShader: `varying vec4 col;void main(){gl_FragColor=col;}`,
-        transparent: true,
-        blending: light ? T.AdditiveBlending : T.NormalBlending,
-        depthWrite: false,
-        side: T.DoubleSide,
-      }),
-    );
-    this.mesh.frustumCulled = false;
-    this.mesh.renderOrder = light ? 6 : 3;
-    parent.add(this.mesh);
-  }
-  segment(a, b, w1, w2, color, opacity, tail = opacity) {
-    if (this.n + 6 > this.xyz.count) return;
-    const w = V().subVectors(b, a).cross(V().subVectors(S.cam, a)).normalize();
-    const [r, g, blue] = color;
-    const push = (p, k, alpha) => {
-      this.xyz.setXYZ(this.n, p.x + k * w.x, p.y + k * w.y, p.z + k * w.z);
-      this.rgba.setXYZW(this.n++, r, g, blue, alpha);
-    };
-    push(a, w1, opacity);
-    push(a, -w1, opacity);
-    push(b, w2, tail);
-    push(b, w2, tail);
-    push(a, -w1, opacity);
-    push(b, -w2, tail);
-  }
-  flush() {
-    this.mesh.geometry.setDrawRange(0, this.n);
-    for (const a of [this.xyz, this.rgba]) {
-      a.clearUpdateRanges();
-      if (this.n) {
-        a.addUpdateRange(0, this.n * a.itemSize);
-        a.needsUpdate = true;
-      }
-    }
-    this.n = 0;
-  }
-}
 function flareMap() {
   const img = new Uint8Array(64 * 64 * 4);
   for (let i = 0; i < 4096; i++) {
@@ -181,12 +137,12 @@ function hull(ev, index) {
   mesh.castShadow = mesh.receiveShadow = true;
   const wake = wakeMesh();
   mesh.add(wake);
-  mesh.scale.setScalar([1.36, 1.59, 1.41, 1.57, 1.33][index]);
+  mesh.scale.setScalar([1.26, 1.4, 1.33, 1.38, 1.25][index]);
   ev.root.add(mesh);
   const z =
-    clamp((ev.focus.z + 42) * 0.22, -44, 75) +
-    [-638, -426, -232, -35, 162][index];
-  const x = [1379, 1440, 1424, 1381, 1368][index];
+    clamp((ev.focus.z + 42) * 0.16, -23, 64) +
+    [-477, -325, -173, -21, 131][index];
+  const x = [866, 908, 902, 874, 843][index];
   const nav = glow(ev, mesh, 0xff3d1a, 4.8, -2.56, 25.9);
   return { mesh, wake, nav, x, z, index };
 }
@@ -196,9 +152,9 @@ function shipFrame(ev, t) {
   ev.paint.transparent = fade < 1;
   ev.paint.depthWrite = fade === 1;
   for (const ship of ev.fleet) {
-    const { index, mesh, nav, wake, haze } = ship;
+    const { index, mesh, nav, wake } = ship;
     const s = t - 3;
-    const z = ship.z - s * (1.9 + index * 0.17),
+    const z = ship.z - s * (1.49 + index * 0.095),
       x = Math.max(coast(z) + 49, ship.x - s * 0.83);
     mesh.position.set(x, waterHeight(x, z), z);
     const pitch =
@@ -211,13 +167,8 @@ function shipFrame(ev, t) {
       "YXZ",
     );
     nav.material.opacity = fade * (0.7 + 0.3 * Math.cos(t * 5 + index));
-    const dist = mesh.position.distanceTo(S.cam);
-    const far = blend((dist - 430) / 260);
-    mesh.visible = far < 1;
-    haze.visible = far > 0;
-    haze.position.copy(mesh.position);
-    haze.material.uniforms.fade.value = far * fade;
-    wake.material.uniforms.wakeFade.value = fade * (1 - far);
+    // The same solid, wave-borne mesh stays visible from every camera.
+    wake.material.uniforms.wakeFade.value = fade;
     mesh.updateMatrixWorld(true);
   }
 }
@@ -225,37 +176,50 @@ function addFlight(ev, index, route) {
   const { heavy } = route;
   const paint = aircraftPaint();
   const mesh = new T.Mesh(heavy ? ev.heavyGeo : ev.lightGeo, paint);
-  mesh.name = heavy ? "夜翼编队" : "隼翼编队";
+  mesh.name =
+    (heavy ? "长风" : "隼翼") +
+    " · " +
+    (route.wave + 1) +
+    " 波 " +
+    (route.seat + 1) +
+    " 号";
   mesh.visible = false;
   mesh.castShadow = mesh.receiveShadow = true;
   mesh.scale.setScalar(heavy ? 1.05 : 1.13);
   ev.root.add(mesh);
   const tips = [];
   for (const sign of [-1, 1]) {
-    const x = heavy ? 8.57 : 4.65,
-      z = (heavy ? 24.72 : 8.38) * sign;
+    const x = heavy ? 13.1 : 4.65,
+      z = (heavy ? 31.7 : 8.38) * sign;
     const nav = glow(
       ev,
       mesh,
       sign > 0 ? 0xff4928 : 0x7affbb,
       heavy ? 1.76 : 1.4,
       x,
-      0.38,
+      heavy ? -0.42 : 0.38,
       z,
     );
     const tail = V(
-      heavy ? 10.16 : 8.16,
-      heavy ? 0.03 : -0.2,
-      (heavy ? 4 : 1.47) * sign,
+      heavy ? 6.42 : 8.16,
+      heavy ? -1.33 : -0.2,
+      (heavy ? 18.12 : 1.47) * sign,
     );
     const flame = glow(
       ev,
       mesh,
       heavy ? 0xebac72 : 0xff974a,
-      heavy ? 2.45 : 2.08,
+      heavy ? 1.24 : 2.08,
       ...tail.toArray(),
     );
-    tips.push({ nav, tail, flame, sign, wing: V(x, 0.32, z), trail: [] });
+    tips.push({
+      nav,
+      tail,
+      flame,
+      sign,
+      wing: V(x, heavy ? -0.42 : 0.32, z),
+      trail: [],
+    });
   }
   ev.planes.push({
     ...route,
@@ -331,7 +295,7 @@ function aircraftFrame(ev, t) {
         haze *
         (0.15 + 0.68 * blend(-away)) *
         (0.96 + 0.04 * Math.cos(21 * t + index));
-      flame.material.opacity = heat;
+      flame.material.opacity = heat * (heavy ? 0.25 : 1);
       const jet = tail.clone().applyMatrix4(mesh.matrixWorld);
       const end = jet.clone().addScaledVector(dir, heavy ? -3.2 : -6.6);
       ev.light.segment(
@@ -340,7 +304,7 @@ function aircraftFrame(ev, t) {
         heavy ? 0.76 : 0.52,
         0.09,
         [0.96, 0.52, 0.24],
-        heat * 0.55,
+        heat * (heavy ? 0.13 : 0.55),
         0,
       );
       // A history of wing positions makes visible vortices follow the turn.
@@ -393,12 +357,16 @@ function schedule(planes) {
         add(when, "rain", ship, i);
       }
   for (const { start, span, heavy, index } of planes) {
-    const kind = heavy ? "bomb" : index % 2 ? "streak" : "rocket";
-    const n = heavy ? 8 : kind === "streak" ? 18 : 6;
-    for (let j = 0; j < n; j++) {
-      const f =
-        (heavy ? 0.278 : 0.336) + ((heavy ? 0.284 : 0.249) * j) / (n - 1);
-      add(start + span * f + rnd(-0.018, 0.018), kind, index, j);
+    const sequence = (kind, count, from, to) => {
+      for (let j = 0; j < count; j++) {
+        const f = mix(from, to, j / (count - 1));
+        add(start + span * f + rnd(-0.013, 0.013), kind, index, j);
+      }
+    };
+    if (heavy) sequence("bomb", 16, 0.278, 0.568);
+    else {
+      sequence("streak", 12, 0.33, 0.55);
+      sequence("rocket", 4, 0.424, 0.595);
     }
   }
   return list.sort((a, b) => a.when - b.when);
@@ -406,7 +374,7 @@ function schedule(planes) {
 const profiles = {
   shell: { size: 2.6, life: 1.78, radius: 16, power: 21 },
   rain: { size: 2.18, life: 4.56, radius: 13, power: 19 },
-  bomb: { size: 1.34, life: 1.21, radius: 19, power: 25 },
+  bomb: { size: 1.34, life: 2.54, radius: 19, power: 25 },
   rocket: { size: 1.49, life: 0.86, radius: 12.15, power: 18 },
   streak: { size: 0.79, life: 0.26, radius: 4.85, power: 7.6 },
 };
@@ -420,7 +388,7 @@ function destination(ev, slot) {
   } else {
     const plane = ev.planes[id];
     const k = (when - plane.start) / plane.span;
-    const advance = kind === "bomb" ? 0.092 : kind === "rocket" ? 0.092 : 0.056;
+    const advance = kind === "bomb" ? 0.143 : kind === "rocket" ? 0.092 : 0.056;
     at = plane.curve.getPointAt(k + advance);
     at.x += rnd(-7, 7);
     at.z += rnd(-9, 9);
@@ -478,7 +446,7 @@ function launch(ev, slot, elapsed) {
       : kind === "rain"
         ? V(((Math.floor(i / fleetSize) % 5) - 2) * 6, 8, 0)
         : kind === "bomb"
-          ? V(-1, -2, 0)
+          ? V(-1, -2, i % 2 ? 0.87 : -0.87)
           : V(-6, -0.6, (i % 2 ? 1 : -1) * 1.61);
   const source = point.applyMatrix4(vehicle.matrixWorld);
   const end = destination(ev, slot);
@@ -629,7 +597,11 @@ function shotFrame(ev, q) {
     }
     return true;
   }
-  if (kind === "shell") return q.touch === null;
+  if (kind === "shell") {
+    if (q.touch !== null) return false;
+    shellTail(ev.light, p, u, (v) => tracePoint(q, v));
+    return true;
+  }
   const mist = kind === "rocket";
   const tailLife = mist ? 1.09 : 0.12;
   const fade = q.touch === null ? 1 : 1 - unit((q.age - q.touch) / tailLife);
@@ -764,8 +736,8 @@ export function beginInvasion(point) {
     plumes: [],
     departures: new Set([
       Math.random() > 0.5 ? 1 : 2,
-      4,
-      Math.random() > 0.5 ? 6 : 8,
+      10 + Math.floor(Math.random() * 4),
+      20 + Math.floor(Math.random() * 4),
     ]),
     guardBeat: Math.floor(Math.random() * 3),
     prevented: emptyLog(),
@@ -777,7 +749,7 @@ export function beginInvasion(point) {
   const dropShape = new T.SphereGeometry(1, 9, 7);
   dropShape.scale(0.68, 1.83, 0.68);
   const dropPaint = new T.MeshPhongMaterial({ color: 0x374458, shininess: 47 });
-  ev.drops = Array.from({ length: 24 }, () => {
+  ev.drops = Array.from({ length: 48 }, () => {
     const m = new T.Mesh(dropShape, dropPaint);
     m.visible = false;
     ev.root.add(m);
@@ -787,7 +759,7 @@ export function beginInvasion(point) {
   ev.smoke = new Ribbons(ev.root, false);
   ev.trails = new SkyTrails(ev.root, rainCount);
   ev.glow = new Firelight(ev.root, rainCount + 84);
-  for (let i = 0; i < 36; i++) {
+  for (let i = 0; i < 64; i++) {
     const head = glow(ev, ev.root, 0xffbb4e, 0);
     head.visible = false;
     ev.heads.push(head);
@@ -796,7 +768,6 @@ export function beginInvasion(point) {
     ev.flarePool.push({ node, life: 0, age: 0 });
   }
   for (let i = 0; i < fleetSize; i++) ev.fleet.push(hull(ev, i));
-  hazeFleet(ev);
   shipFrame(ev, 0);
   routes(ev.focus).forEach((route, index) => addFlight(ev, index, route));
   ev.slots = schedule(ev.planes);
@@ -820,7 +791,6 @@ export function endInvasion() {
   for (const m of materials) m.dispose();
   for (const g of geometries) g.dispose();
   clearLight(ev);
-  ev.silhouette.dispose();
   ev.map.dispose();
   S.stopFlybys?.(ev);
   S.invasion = null;
@@ -867,6 +837,9 @@ export function invasionFrame() {
   ev.trails.flush();
   ev.light.flush();
   ev.smoke.flush();
-  if ((t > 11.2 && t < 30.1) || Math.floor(t * 5) !== Math.floor((t - dt) * 5))
+  if (
+    (t > formations[0].start && t < duration) ||
+    Math.floor(t * 5) !== Math.floor((t - dt) * 5)
+  )
     S.shadows = true;
 }

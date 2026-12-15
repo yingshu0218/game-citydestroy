@@ -2,10 +2,15 @@ import { contact } from "./intersection.js";
 import { S, T, U, V, clamp, ground, rnd } from "./core.js";
 import { Districts } from "./districts.js";
 import { strike, cloud } from "./physics.js";
-import { Firelight, clearLight, localLight } from "./horizon.js";
+import {
+  Firelight,
+  clearLight,
+  localLight,
+  Ribbons,
+  shellTail,
+} from "./horizon.js";
 
-// Sound and contact are separate events in simulation time. There is no
-// launch object, aim marker, flight effect or automatic camera motion.
+// Sound leads the first brief streak. The player retains camera control.
 export const quietLead = 3.25,
   interval = 3.98,
   rounds = 4,
@@ -30,8 +35,7 @@ function streets() {
     const sum = gaps.reduce((a, b) => a + b, 0);
     for (let i = 0; i < perRound; i++) {
       const point = map.pick(i % 10 === 0 ? view : null, true);
-      // Hand-authored sky animation. Only a moving sample exists, never
-      // a visible trail or a scene node. The world may change en route.
+      // Use the same scene curve for the moving accent and the contact.
       const source = V(1080 + wave * 38, 4, -390 + rnd(-315, 335));
       const end = V(point.x, ground(point.x, point.z), point.z);
       const bend = source.clone().lerp(end, 0.68);
@@ -64,6 +68,9 @@ function advanceCue(ev, cue) {
   if (hit || k >= 1) {
     cue.done = true;
     burst(ev, cue.pos.clone());
+  } else if (k > 0.24) {
+    ensureVisuals(ev);
+    shellTail(ev.light, cue.pos, k, (t) => cue.arc.getPoint(t));
   }
 }
 function sound(ev) {
@@ -100,13 +107,17 @@ export function overviewBarrage() {
     narrow ? -0.48 : -0.526,
   );
 }
-function burst(ev, p) {
+function ensureVisuals(ev) {
   if (!ev.root) {
     ev.root = new T.Group();
     ev.root.name = "敌军炮击";
     S.scene.add(ev.root);
     ev.glow = new Firelight(ev.root);
+    ev.light = new Ribbons(ev.root, true, perRound * 2 * 12);
   }
+}
+function burst(ev, p) {
+  ensureVisuals(ev);
   const r = rnd(13.9, 18.5);
   strike(p, r, 22, { raid: true, harbor: true, event: ev });
   localLight(p, ev);
@@ -141,7 +152,9 @@ export function barrageFrame() {
   if (ev.wave < rounds && ev.time >= interval * ev.wave) sound(ev);
   for (const cue of ev.contacts) advanceCue(ev, cue);
   if (ev.root) {
-    U.exposureShift.value = Math.max(0.001, U.exposureShift.value);
+    ev.light.flush();
+    if (ev.landed)
+      U.exposureShift.value = Math.max(0.001, U.exposureShift.value);
     for (const light of U.embers.value) {
       if (light.w < 0.001 || light.owner !== ev) continue;
       const k = clamp(light.w, 0, 1);

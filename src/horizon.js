@@ -1,99 +1,97 @@
 import { T, V, U, S, clamp, PI } from "./core.js";
 
-// Seen from the shore, subpixel geometry would glitter. Project the ship's
-// original mesh onto a broadside mask once. Filter that mask in marine haze.
-function outline(geo) {
-  const W = 256,
-    H = 96,
-    mask = new Uint8Array(W * H),
-    p = geo.attributes.position,
-    indices = geo.index.array;
-  const at = (i) => [((p.getX(i) + 48) * W) / 96, ((p.getY(i) + 5) * H) / 36];
-  const edge = (a, b, x, y) =>
-    (x - a[0]) * (b[1] - a[1]) - (y - a[1]) * (b[0] - a[0]);
-  for (let i = 0; i < indices.length; i += 3) {
-    const a = at(indices[i]),
-      b = at(indices[i + 1]),
-      c = at(indices[i + 2]);
-    const sign = Math.sign(edge(a, b, c[0], c[1]));
-    if (!sign) continue;
-    const x0 = Math.max(0, Math.floor(Math.min(a[0], b[0], c[0]))),
-      x1 = Math.min(W, Math.ceil(Math.max(a[0], b[0], c[0])));
-    const y0 = Math.max(0, Math.floor(Math.min(a[1], b[1], c[1]))),
-      y1 = Math.min(H, Math.ceil(Math.max(a[1], b[1], c[1])));
-    for (let y = y0; y < y1; y++)
-      for (let x = x0; x < x1; x++) {
-        if (
-          edge(a, b, x + 0.5, y + 0.5) * sign >= 0 &&
-          edge(b, c, x + 0.5, y + 0.5) * sign >= 0 &&
-          edge(c, a, x + 0.5, y + 0.5) * sign >= 0
-        )
-          mask[y * W + x] = 255;
-      }
+// A pair of shared dynamic ribbons handles all brief glowing trails and
+// lingering vapour. No stones, glass or other solid debris are created here.
+export class Ribbons {
+  constructor(parent, light, capacity = 4096) {
+    const geo = new T.BufferGeometry(),
+      cap = capacity * 6;
+    this.xyz = new T.BufferAttribute(new Float32Array(cap * 3), 3).setUsage(
+      T.DynamicDrawUsage,
+    );
+    this.rgba = new T.BufferAttribute(new Float32Array(cap * 4), 4).setUsage(
+      T.DynamicDrawUsage,
+    );
+    geo.setAttribute("position", this.xyz);
+    geo.setAttribute("tint", this.rgba);
+    this.n = 0;
+    this.mesh = new T.Mesh(
+      geo,
+      new T.ShaderMaterial({
+        vertexShader: `attribute vec4 tint;varying vec4 col;
+        void main(){col=tint;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+        fragmentShader: `varying vec4 col;void main(){gl_FragColor=col;}`,
+        transparent: true,
+        blending: light ? T.AdditiveBlending : T.NormalBlending,
+        depthWrite: false,
+        side: T.DoubleSide,
+      }),
+    );
+    this.mesh.frustumCulled = false;
+    this.mesh.renderOrder = light ? 6 : 3;
+    parent.add(this.mesh);
   }
-  // A two-pass blur preserves the low-contrast mast and softens the waterline.
-  for (let k = 0; k < 2; k++)
-    for (const step of [1, W]) {
-      const src = mask.slice();
-      for (let i = 3 * W; i < mask.length - 3 * W; i++)
-        mask[i] =
-          (src[i] * 4 +
-            3 * (src[i + step] + src[i - step]) +
-            2 * (src[i + 2 * step] + src[i - 2 * step]) +
-            src[i + 3 * step] +
-            src[i - 3 * step]) /
-          16;
+  segment(a, b, w1, w2, color, opacity, tail = opacity) {
+    if (this.n + 6 > this.xyz.count) return;
+    const w = V().subVectors(b, a).cross(V().subVectors(S.cam, a)).normalize();
+    const [r, g, blue] = color;
+    const push = (p, k, alpha) => {
+      this.xyz.setXYZ(this.n, p.x + k * w.x, p.y + k * w.y, p.z + k * w.z);
+      this.rgba.setXYZW(this.n++, r, g, blue, alpha);
+    };
+    push(a, w1, opacity);
+    push(a, -w1, opacity);
+    push(b, w2, tail);
+    push(b, w2, tail);
+    push(a, -w1, opacity);
+    push(b, -w2, tail);
+  }
+  flush() {
+    this.mesh.geometry.setDrawRange(0, this.n);
+    for (const a of [this.xyz, this.rgba]) {
+      a.clearUpdateRanges();
+      if (this.n) {
+        a.addUpdateRange(0, this.n * a.itemSize);
+        a.needsUpdate = true;
+      }
     }
-  const tex = new T.DataTexture(mask, W, H, T.RedFormat);
-  tex.generateMipmaps = true;
-  tex.magFilter = T.LinearFilter;
-  tex.minFilter = T.LinearMipmapLinearFilter;
-  tex.needsUpdate = true;
-  return tex;
+    this.n = 0;
+  }
 }
-export function hazeFleet(ev) {
-  ev.silhouette = outline(ev.shipGeo);
-  const sprite = new T.PlaneGeometry(96, 36);
-  sprite.translate(0, 13, 0);
-  for (const ship of ev.fleet) {
-    const mat = new T.ShaderMaterial({
-      uniforms: {
-        ...U,
-        profile: { value: ev.silhouette },
-        fade: { value: 0 },
-        variant: { value: ship.index * 4.76 },
-      },
-      transparent: true,
-      depthWrite: false,
-      side: T.DoubleSide,
-      vertexShader: `varying vec2 tex; varying float dist;
-    void main(){
-      tex=uv;
-      vec3 center=modelMatrix[3].xyz;
-      dist=length(center-cameraPosition);
-      vec3 right=normalize(vec3(viewMatrix[0][0],0.,viewMatrix[2][0]));
-      vec3 v=center+(right*position.x+vec3(0.,position.y,0.))*length(modelMatrix[0].xyz);
-      gl_Position=projectionMatrix*viewMatrix*vec4(v,1.);
-    }`,
-      fragmentShader: `varying vec2 tex;varying float dist;
-    uniform sampler2D profile,grain;uniform float tick,fade,storm,day,variant;
-    void main(){
-      vec2 uv=tex;
-      vec2 shimmer=texture2D(grain,tex*vec2(.09,.02)+vec2(variant,tick*.009)).rg-.5;
-      uv.y+=shimmer.r*.016;
-      float plume=texture2D(profile,uv).r;
-      float m=plume*smoothstep(.096,.23,uv.y)*fade;
-      m*=mix(.63,.39,smoothstep(960.,2000.,dist))*(1.-storm*.40)*(.94+shimmer.g*.17);
-      gl_FragColor=vec4(vec3(.016,.043,.071)*day,m);
-      #include <colorspace_fragment>
-    }`,
-    });
-    const image = new T.Mesh(sprite, mat);
-    image.renderOrder = 1;
-    image.frustumCulled = false;
-    image.scale.copy(ship.mesh.scale);
-    ev.root.add(image);
-    ship.haze = image;
+
+// A small moving brushstroke samples only the recent part of the scene
+// curve. It never previews the remaining arc or creates persistent objects.
+export function shellTail(light, position, progress, sample) {
+  const span = Math.min(progress, 0.057);
+  if (span <= 0) return;
+  const width = clamp(position.distanceTo(S.cam) * 0.0009, 0.16, 1.45);
+  const fade = clamp(progress * 13, 0, 1);
+  let a = position;
+  for (let j = 1; j <= 6; j++) {
+    const f = j / 6,
+      b = sample(progress - span * f),
+      tail = 1 - f;
+    const alpha = fade * (tail + 1 / 6) ** 1.45,
+      next = fade * tail ** 1.45;
+    light.segment(
+      a,
+      b,
+      width * (0.48 + tail),
+      width * (0.36 + tail),
+      [1, 0.49, 0.17],
+      0.29 * alpha,
+      0.29 * next,
+    );
+    light.segment(
+      a,
+      b,
+      width * 0.43,
+      width * 0.32,
+      [1, 0.89, 0.64],
+      0.86 * alpha,
+      0.86 * next,
+    );
+    a = b;
   }
 }
 
@@ -108,7 +106,7 @@ export function panorama(ev) {
   const span = Math.atan(ty * S.camera.aspect);
   const narrow = clamp((1.35 - S.camera.aspect) / 0.91, 0, 1);
   const original = bearing - Math.min(1.14, span * (1.65 - 0.57 * narrow));
-  const distance = 233 + Math.max(0, focus.y - 22) * 0.66 + narrow * 64;
+  const distance = 233 + Math.max(0, focus.y - 22) * 0.66 + narrow * 170;
   let best;
   // The old town needs a low camera. Over a dense skyline, search nearby
   // viewpoints for one that can still see the district beneath the arcs.
@@ -124,7 +122,7 @@ export function panorama(ev) {
       const far = Math.max(...edges);
       const yaw = Math.max(
         lead + span * 0.57,
-        far - span * (0.902 - 0.079 * narrow),
+        far - span * (0.87 - 0.067 * narrow),
       );
       const top = focus.y;
       const depth = d * Math.cos(yaw - lead);

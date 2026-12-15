@@ -209,7 +209,7 @@ export function soundstage(ctx, out, clips) {
     bed.gain.setTargetAtTime(gain, t, gain < 1 ? 0.028 : 0.22);
     shade.frequency.setTargetAtTime(4700 - 1480 * S.rain, t, 0.22);
     const ev = S.invasion;
-    if (!ev || ev.time < 11.2) {
+    if (!ev || ev.time < ev.planes[0].start) {
       shutdown();
       return;
     }

@@ -5,7 +5,7 @@ import {
   endObservation,
 } from "./observation.js";
 import { changeDefense } from "./wardens.js";
-import { followFlight } from "./airshow.js";
+import { followFlight, followEnd, currentFormation } from "./airshow.js";
 import {
   overviewBarrage,
   quietLead,
@@ -131,7 +131,7 @@ function cards() {
     }
     if (isInvasion(i)) {
       a.classList.add("invade");
-      a.title = "6 · 敌军入侵　5 艘舰齐射 · 150 枚导弹 · 轰炸机与战机扫射";
+      a.title = "6 · 敌军入侵　5 艘舰齐射 · 3 波高空轰炸 · 3 波战机低空掠过";
     }
     a.querySelector(".art").style.backgroundImage =
       'url("' +
@@ -268,8 +268,8 @@ export function dialog(type) {
         ["向左转 / 向右转", "Q / E"],
         ["自由转动视角", "右键拖动或方向键"],
         ["切换能力", "策略 1 – 7 ／ 第一人称 1 – 3"],
-        ["敌军入侵", "按 6 开始，齐射随机覆盖全城。点「看阵地」近看守军"],
-        ["海岸守军", "按 B 开关反击。按 G 跟拍，观察机翼旁的空爆"],
+        ["敌军入侵", "按 6 开始。点「看舰队」近看海面，按 G 跟拍六波编队"],
+        ["海岸守军", "按 B 开关反击，点「看阵地」近看守军，按 V 返回全景"],
         ["黑洞", "按 3 后点击场景，物体会被拉脱、吞没"],
         ["桥区", "从地点菜单前往海湾大桥或海滨立交"],
         ["敌军炮击", "按 7 启动，先闻炮声，沿隐藏弧线抵达城区"],
@@ -393,6 +393,19 @@ export function ui() {
     .join("");
   $$("#locationList button").forEach((a, i) => (a.onclick = () => locate(i)));
   $("#protect").onclick = changeDefense;
+  $("#watchFleet").onclick = () => {
+    if (!S.invasion) return;
+    setMode(0);
+    closePop();
+    const fleet = S.invasion.fleet;
+    const near = fleet.at(-1).mesh.position,
+      far = fleet[0].mesh.position;
+    const narrow = clamp((1.15 - S.camera.aspect) * 1.5, 0, 1);
+    const eye = V(near.x - 194 + 69 * narrow, 68, near.z + 114 + 117 * narrow);
+    const bearing = (p) => Math.atan2(p.x - eye.x, eye.z - p.z);
+    const yaw = (bearing(near) + bearing(far)) * 0.5 + 0.036;
+    S.fly(eye, yaw, -0.157);
+  };
   $("#watch").onclick = () => {
     const last = S.invasion?.lastStation;
     const w = last?.group.visible
@@ -678,7 +691,7 @@ function invasionUI() {
     if ($("#counts").textContent !== totals) $("#counts").textContent = totals;
   }
   const chase = $("#chase");
-  chase.hidden = !!(S.mode || barrage || ev.time > 29.33);
+  chase.hidden = !!(S.mode || barrage || ev.time >= followEnd);
   chase.setAttribute("aria-pressed", String(!!ev.follow));
   const tag = ev.follow ? (ev.follow.active ? "返回" : "待跟拍") : "跟拍";
   if (chase.lastChild.textContent !== tag) chase.lastChild.textContent = tag;
@@ -688,7 +701,12 @@ function invasionUI() {
   const stage = barrage
     ? clamp(Math.floor((barrage.time - quietLead) / interval), 0, 3)
     : ev.phase;
-  const label = barrage ? "第 " + (stage + 1) + " 轮" : phaseNames[stage];
+  const group = !barrage && currentFormation(ev.time);
+  const label = barrage
+    ? "第 " + (stage + 1) + " 轮"
+    : group
+      ? (group.heavy ? "轰炸机" : "战斗机") + " " + (group.wave + 1) + "/3"
+      : phaseNames[stage];
   if ($("#wave").textContent !== label) $("#wave").textContent = label;
   const t = ev.time,
     clock =

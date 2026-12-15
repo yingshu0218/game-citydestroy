@@ -328,7 +328,7 @@ test("敌军入侵从海上开始，依次完成四波，攻击接触前没有�
   assert(beginInvasion());
   const ev = S.invasion;
   assert.equal(ev.fleet.length, 5);
-  assert.equal(ev.planes.length, 9);
+  assert.equal(ev.planes.length, 24);
   assert.equal(S.cool[5], 0.47);
   assert.equal(beginInvasion(), false);
   assert(S.invasion === ev);
@@ -356,18 +356,18 @@ test("敌军入侵从海上开始，依次完成四波，攻击接触前没有�
       assert(!S.damage && !S.actors.length && !S.rests.length);
   }
   assert.deepEqual([...seen], [0, 1, 2, 3]);
-  assert.equal(shown.size, 9);
+  assert.equal(shown.size, 24);
   assert(S.defenseEnabled);
-  assert(ev.firstSeaReply.x > 900);
+  assert(ev.firstSeaReply.x > 600);
   assert(ev.firstAirReply.x > 300);
   assert.equal(ev.intercepted, 50);
   assert.equal(ev.repelled, 3);
-  assert.equal(ev.replies, 59);
-  assert.equal(ev.airPasses, 24);
-  assert.equal(ev.airPops, 24);
-  assert.equal(ev.disrupted, 6);
-  assert.equal(ev.planes.filter((p) => p.shudder && p.heavy).length, 2);
-  assert.equal(ev.planes.filter((p) => p.shudder && !p.heavy).length, 4);
+  assert.equal(ev.replies, 74);
+  assert.equal(ev.airPasses, 84);
+  assert.equal(ev.airPops, 84);
+  assert.equal(ev.disrupted, 21);
+  assert.equal(ev.planes.filter((p) => p.shudder && p.heavy).length, 8);
+  assert.equal(ev.planes.filter((p) => p.shudder && !p.heavy).length, 13);
   for (const p of ev.planes.filter((p) => p.shudder)) {
     const k = p.shudder.at + 0.32 / p.span;
     const calm = { ...p, shudder: null };
@@ -392,9 +392,9 @@ test("敌军入侵从海上开始，依次完成四波，攻击接触前没有�
   assert.deepEqual(scheduled, {
     shell: 30,
     rain: 150,
-    bomb: 24,
-    streak: 54,
-    rocket: 18,
+    bomb: 144,
+    streak: 180,
+    rocket: 60,
   });
   assert.deepEqual(
     { ...ev.landed, rain: ev.landed.rain + ev.intercepted },
@@ -488,7 +488,7 @@ test("相邻建筑连续受损只移出自身的三角面，重建恢复街区�
   assert(pristine.every((b) => b.block === block));
   assert.equal(S.scene.children.length, base);
 });
-test("横竖屏全景中五个舰影同时入画并各自留有间隙", () => {
+test("横竖屏全景中五艘实体舰船同时入画并各自留有间隙", () => {
   const base = invasionScene();
   const original = S.fly;
   const { aspect, fov } = S.camera;
@@ -521,11 +521,11 @@ test("横竖屏全景中五个舰影同时入画并各自留有间隙", () => {
         frameInvasion();
         const right = V(1, 0, 0).applyQuaternion(cam.quaternion);
         let edge = -1;
-        for (const { haze } of S.invasion.fleet) {
+        for (const { mesh } of S.invasion.fleet) {
           const [left, rightEdge] = [-41, 41].map((sign) =>
-            haze.position
+            mesh.position
               .clone()
-              .addScaledVector(right, sign * haze.scale.x)
+              .addScaledVector(right, sign * mesh.scale.x)
               .project(cam),
           );
           assert(
@@ -547,7 +547,7 @@ test("横竖屏全景中五个舰影同时入画并各自留有间隙", () => {
   }
   assert.equal(S.scene.children.length, base);
 });
-test("舰影远离海岸，三组烟带共享渲染资源，提前结束后清除海面反光、声音和局部照明", () => {
+test("军舰全程保留三维模型，三组烟带共享渲染资源，提前结束后清除海面反光、声音和局部照明", () => {
   const base = invasionScene();
   let stops = 0;
   const sounds = [];
@@ -571,9 +571,9 @@ test("舰影远离海岸，三组烟带共享渲染资源，提前结束后清�
     assert(ev.trails.g.drawRange.count <= ev.trails.g.index.count);
     assert(ev.glow.g.instanceCount <= ev.glow.sizes.count);
     for (const ship of ev.fleet) {
-      assert(ship.mesh.position.x - coast(ship.mesh.position.z) > 850);
-      assert(!ship.mesh.visible && ship.haze.visible);
-      assert(ship.haze.position.equals(ship.mesh.position));
+      assert(openWater(ship.mesh.position.x, ship.mesh.position.z));
+      assert(ship.mesh.visible && ship.mesh.geometry === ev.shipGeo);
+      assert(ship.wake.parent === ship.mesh && !ship.haze);
     }
   }
   assert.equal(ev.phase, 1);
@@ -582,7 +582,7 @@ test("舰影远离海岸，三组烟带共享渲染资源，提前结束后清�
   assert.equal(ev.fired.shell, 30);
   assert.equal(U.horizons.value.length, 5);
   for (const ship of ev.fleet) {
-    assert(ship.mesh.scale.equals(ship.haze.scale));
+    assert(ship.mesh.geometry.attributes.position.count > 1000);
     const same = ev.slots.filter((q) => q.id === ship.index);
     const shells = same.filter((q) => q.kind === "shell"),
       rain = same.filter((q) => q.kind === "rain");
@@ -596,7 +596,7 @@ test("舰影远离海岸，三组烟带共享渲染资源，提前结束后清�
       );
   }
   for (const shot of ev.shots.filter((q) => q.kind === "rain"))
-    assert(shot.source.x > 1100);
+    assert(shot.source.x > 700 && shot.source.x < 990);
   assert(
     sounds.includes("seaRoll") &&
       sounds.includes("windcut") &&
@@ -647,7 +647,7 @@ test("四处地标有独立结构，可损坏和复原。灯塔礁石上的构�
   for (const b of S.landmarks) assert.equal(b.loss, 0);
   assert.equal(S.scene.children.length, base);
 });
-test("独立炮击开场只有远声，无火光和碎片，不移动镜头。四轮 80 次接触分布在不同街区", () => {
+test("独立炮击先传来远声，再显出短弧线，无初始爆炸或碎片。四轮 80 次接触分布在不同街区", () => {
   const base = invasionScene();
   const sounds = [];
   S.playSound = (name) => sounds.push(name);
@@ -667,7 +667,10 @@ test("独立炮击开场只有远声，无火光和碎片，不移动镜头。�
     living();
     physicsFrame();
   };
-  for (let i = 0; i < 64; i++) frame();
+  for (let i = 0; i < 16; i++) frame();
+  assert(!ev.root && !ev.landed && S.scene.children.length === base);
+  assert.deepEqual(sounds, ["distant1"]);
+  for (let i = 16; i < 64; i++) frame();
   assert.deepEqual(sounds, ["distant1"]);
   const cue = ev.contacts[0];
   assert(cue.progress > 0 && cue.progress < 1 && cue.pos.y > 125);
@@ -675,9 +678,10 @@ test("独立炮击开场只有远声，无火光和碎片，不移动镜头。�
   assert(cue.pos.distanceTo(cue.arc.getPoint(cue.progress)) < 0.001);
   assert(cue.arc.isQuadraticBezierCurve3);
   const location = cue.pos.clone();
-  assert(!ev.root && !ev.landed && !S.actors.length && !S.damage);
+  assert(ev.root && ev.light.mesh.geometry.drawRange.count > 0);
+  assert(!ev.landed && !S.actors.length && !S.damage);
   assert([...U.horizons.value, ...U.embers.value].every((v) => v.w === 0));
-  assert.equal(S.scene.children.length, base);
+  assert.equal(S.scene.children.length, base + 1);
   assert(origin.equals(S.cam));
   S.paused = true;
   const time = ev.time;
@@ -778,7 +782,16 @@ test("炮击先开始也能并行，全部中止和重建会一起清理未发�
   resetPhysics();
 });
 
-import { flightCurve, flightPose, routes } from "./src/airshow.js";
+import {
+  flightCurve,
+  flightPose,
+  routes,
+  formations,
+  followFlight,
+  followEnd,
+  spectatorFrame,
+  currentFormation,
+} from "./src/airshow.js";
 import { Districts } from "./src/districts.js";
 import { drawPart, groups } from "./src/structure.js";
 
@@ -801,10 +814,115 @@ test("每次从十个街区重新抽取，单次八十处不复用同一建筑",
     assert(Math.max(...zs) - Math.min(...zs) > 665);
   }
 });
+test("三波高空三机和三波低空五机都有独立镜头，跟拍能看完最后一波并回到原视角", () => {
+  const base = invasionScene();
+  const fly = S.fly,
+    release = S.release,
+    home = S.cam.clone();
+  S.release = () => {};
+  S.fly = (p, y, r) => {
+    S.cam.copy(p);
+    S.yaw = y;
+    S.pitch = r;
+  };
+  try {
+    beginInvasion();
+    const ev = S.invasion;
+    S.cam.copy(home);
+    followFlight();
+    assert(ev.follow && !ev.follow.active);
+    assert.deepEqual(
+      formations.map((f) => f.count),
+      [3, 3, 3, 5, 5, 5],
+    );
+    assert.equal(ev.planes.length, 24);
+    for (const f of formations) {
+      const planes = ev.planes.filter(
+        (p) => p.heavy === f.heavy && p.wave === f.wave,
+      );
+      assert.equal(planes.length, f.count);
+      const t = f.cut + 1;
+      assert.equal(currentFormation(t), f);
+      ev.time = t - S.dt;
+      spectatorFrame();
+      assert(ev.follow.active);
+      const lead = planes[0];
+      const center = flightPose(lead, (t - lead.start) / lead.span).pos;
+      const aim = V(0, 0, -1).applyEuler(
+        new T.Euler(S.pitch, -S.yaw, 0, "YXZ"),
+      );
+      assert(aim.dot(center.clone().sub(S.cam).normalize()) > 0.91);
+      assert(!ev.departures.has(lead.index));
+      const camera = S.camera.clone();
+      camera.position.copy(S.cam);
+      camera.rotation.set(S.pitch, -S.yaw, 0, "YXZ");
+      camera.updateProjectionMatrix();
+      camera.updateMatrixWorld();
+      for (const p of planes) {
+        const point = flightPose(p, (t - p.start) / p.span).pos.project(camera);
+        assert(Math.abs(point.x) < 1 && Math.abs(point.y) < 1 && point.z < 1);
+
+        assert(p.start < t && p.start + p.span < duration);
+        const slots = ev.slots.filter(
+          (q) => q.id === p.index && !["rain", "shell"].includes(q.kind),
+        );
+        const events = (name) => slots.filter((q) => q.kind === name).length;
+        assert.equal(events("bomb"), f.heavy ? 16 : 0);
+        assert.equal(events("rocket"), f.heavy ? 0 : 4);
+        assert.equal(events("streak"), f.heavy ? 0 : 12);
+        const samples = [0.34, 0.42, 0.5, 0.58].map(
+          (u) => p.curve.getPointAt(u).y,
+        );
+        if (f.heavy) assert(Math.min(...samples) > 250);
+        else assert(Math.max(...samples) < 250);
+      }
+    }
+    ev.time = followEnd;
+    spectatorFrame();
+    assert(!ev.follow && S.cam.equals(home));
+  } finally {
+    endInvasion();
+    S.fly = fly;
+    S.release = release;
+    S.cam.copy(home);
+  }
+  assert.equal(S.scene.children.length, base);
+});
+test("舰炮动画只显示飞行位置后方的一小段亮线，暂停和中止不会留下拖影", () => {
+  const base = invasionScene();
+  beginInvasion();
+  const ev = S.invasion;
+  for (let i = 0; i < 26; i++) invasionFrame();
+  const shot = ev.shots.find((q) => q.kind === "shell");
+  assert(shot && shot.prev.y > shot.source.y);
+  const geo = ev.light.mesh.geometry;
+  assert(geo.drawRange.count > 0);
+  const attr = geo.attributes.position;
+  const center = (i) =>
+    V()
+      .fromBufferAttribute(attr, i)
+      .lerp(V().fromBufferAttribute(attr, i + 1), 0.5);
+  const head = center(0),
+    tail = V()
+      .fromBufferAttribute(attr, 5 * 12 + 2)
+      .lerp(V().fromBufferAttribute(attr, 5 * 12 + 5), 0.5);
+  assert(head.distanceTo(shot.prev) < 0.01);
+  assert(
+    head.distanceTo(tail) > 0.1 &&
+      head.distanceTo(tail) < shot.source.distanceTo(shot.end) * 0.11,
+  );
+  S.paused = true;
+  invasionFrame();
+  assert(center(0).equals(head));
+  S.paused = false;
+  endInvasion();
+  assert(!ev.root.parent);
+  assert.equal(S.scene.children.length, base);
+});
 test("飞行速度连续，机头跟随航向，航迹与现有楼顶分离", () => {
   for (let batch = 0; batch < 3; batch++) {
     const fleet = routes(V(-20, 0, -30));
-    assert.equal(fleet.length, 9);
+    assert.equal(fleet.length, 24);
     for (const a of fleet) {
       a.curve = flightCurve(a);
       let last,
@@ -948,7 +1066,7 @@ test("关闭守军，全部来袭物和飞行事件恢复原有数量", () => {
   changeDefense();
   assert(!S.defenseEnabled);
   S.dt = 0.1;
-  for (let i = 0; i < 320 && S.invasion; i++) {
+  for (let i = 0; i < Math.ceil(duration / S.dt) + 2 && S.invasion; i++) {
     S.time += S.dt;
     invasionFrame();
     physicsFrame();
@@ -956,9 +1074,9 @@ test("关闭守军，全部来袭物和飞行事件恢复原有数量", () => {
   assert.deepEqual(ev.fired, {
     shell: 30,
     rain: 150,
-    bomb: 24,
-    streak: 54,
-    rocket: 18,
+    bomb: 144,
+    streak: 180,
+    rocket: 60,
   });
   assert.deepEqual(ev.fired, ev.landed);
   assert(!ev.intercepted && !ev.repelled && !ev.replies);
@@ -1158,14 +1276,14 @@ test("首次远海演出结束后仍可开启对空交火，中断的是单次�
   const plane = ev.planes[0];
   assert(plane.mesh.visible);
   changeDefense();
-  tick(26);
+  tick(Math.ceil((plane.start + 0.306 * plane.span - ev.time) / S.dt));
   assert(ev.airPasses > 0 && ev.streaks.some((q) => q.air));
   assert(ev.airPops > 0);
   assert(
     sounds.some((q) => q.name === "salvo" && q.ev === ev) &&
       sounds.some((q) => q.name === "airCrack" && q.ev === ev),
   );
-  tick(30);
+  tick(Math.ceil((plane.start + 0.46 * plane.span - ev.time) / S.dt));
   assert(plane.mesh.visible && plane.shudder);
   assert(ev.disrupted >= 1 && ev.prevented.bomb >= 1);
   assert.equal(ev.repelled, 0);
