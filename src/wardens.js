@@ -15,30 +15,43 @@ export function setupWardens() {
     group.rotation.y = a;
     group.name = "海岸守军 " + (index + 1);
     S.scene.add(group);
-    const { arc, pulse } = emplacement(base.base(x, 0, z, a), group, index);
+    const { arc, rig } = emplacement(base.base(x, 0, z, a), group, index);
     group.updateMatrixWorld(true);
     S.wardens.push({
       group,
       arc: group.localToWorld(arc),
-      pulse: group.localToWorld(pulse),
+      rig,
+      pulse: rig.tip.getWorldPosition(V()),
     });
   }
+  restTowers();
   base.mesh(S.plain);
   S.absorbGuard = (center, r, take) => {
     for (const w of S.wardens)
       if (w.group.visible && w.group.position.distanceTo(center) < r) {
         w.group.visible = false;
-        for (const src of w.group.children) {
+        w.group.updateMatrixWorld(true);
+        w.group.traverse((src) => {
+          if (!src.isMesh) return;
           const mesh = new T.Mesh(src.geometry.clone(), src.material);
-          mesh.position.copy(w.group.position);
-          mesh.rotation.copy(w.group.rotation);
+          src.matrixWorld.decompose(mesh.position, mesh.quaternion, mesh.scale);
           S.scene.add(mesh);
           take(mesh, "守军");
-        }
+        });
       }
   };
 }
+const restAngle = 0.21;
+export function restTowers() {
+  for (const w of S.wardens) {
+    w.pose = null;
+    w.rig.pivot.rotation.y = w.rig.spin.rotation.x = 0;
+    w.rig.tilt.rotation.z = restAngle;
+    w.rig.tip.getWorldPosition(w.pulse);
+  }
+}
 export function resetWardens() {
+  restTowers();
   S.defenseEnabled = true;
   for (const w of S.wardens) w.group.visible = true;
 }
@@ -55,39 +68,101 @@ export function straightStreak(origin, end, start, life) {
 }
 const amber = [1, 0.51, 0.18],
   hot = [1, 0.93, 0.69];
-// A volley is camera-independent. Each of its short marks has a fixed
-// start and end. Wind only moves the smoke after the flash.
+// Turn between the animation's painted keyframes. Every cutaway has a
+// fixed scene position, shared by the visible pose and the flash.
+function poseAt(w, paint, time) {
+  if (w.pose?.paint === paint) return;
+  const { pivot, tilt } = w.rig;
+  const local = w.group.worldToLocal(paint.clone()).sub(pivot.position);
+  local.y -= tilt.position.y;
+  const yaw = -Math.atan2(local.z, local.x);
+  w.pose = {
+    paint,
+    time,
+    from: pivot.rotation.y,
+    up: tilt.rotation.z,
+    turn:
+      T.MathUtils.euclideanModulo(
+        yaw - pivot.rotation.y + Math.PI,
+        2 * Math.PI,
+      ) - Math.PI,
+    pitch: Math.atan2(local.y, Math.hypot(local.x, local.z) - tilt.position.x),
+  };
+}
+function animatePose(w, t) {
+  const p = w.pose;
+  if (!p || !w.group.visible) return;
+  const k = clamp((t - p.time) / 0.16, 0, 1);
+  const f = k * k * (3 - 2 * k);
+  w.rig.pivot.rotation.y = p.from + p.turn * f;
+  w.rig.tilt.rotation.z = p.up + (p.pitch - p.up) * f;
+  w.rig.tip.getWorldPosition(w.pulse);
+  if (k < 1 && w.pulse.distanceToSquared(S.cam) < 160 * 160) S.shadows = true;
+}
 function volley(ev, w, paint, id, flash, air = false) {
-  const time = ev.time;
-  flash(ev, w.pulse, air ? 19 : 12, 0xffcb71, 0.115);
-  if (air) {
-    ev.airUntil = time + 1.05;
+  poseAt(w, paint, ev.time);
+  const time = Math.max(w.pose.time + 0.16, ev.time);
+  // Only one visible burst per tower. An earlier burst's airborne strokes
+  // live on their own timeline even after the next keyframe starts.
+  const old = ev.flares.findIndex((f) => f.w === w);
+  if (old !== -1) ev.flares.splice(old, 1);
+  ev.flares.push({ w, time, paint, id, air, next: 0, flash });
+}
+const burstLength = 0.32,
+  strokes = 16;
+function drawBurst(ev, clip) {
+  const { w, time, paint, id, air } = clip;
+  const t = ev.time - time;
+  if (!w.group.visible || !S.defenseEnabled || w.pose?.paint !== paint)
+    return false;
+  if (t < 0) return true;
+  const p = w.pulse;
+  if (!clip.next) {
     ev.lastStation = w;
-    ev.flares.push({ w, time });
-    S.playSound?.("salvo", w.pulse, 0.85, false, ev);
-  } else S.playSound?.("clack", w.pulse, 0.56, false, ev);
-  for (let i = 0; i < (air ? 7 : 5); i++) {
-    const seed = id * 2.7 + i * 19.4;
-    const a = w.pulse.clone().add(V(0, 0, i % 2 ? 0.32 : -0.32));
-    const b = paint
-      .clone()
-      .add(
-        V(
-          (air ? 10 : 18) * Math.cos(seed * 0.97),
-          (air ? 9 : 13) * Math.sin(seed * 1.41),
-          (air ? 9 : 23) * Math.cos(seed * 2.37),
-        ),
+    if (air) ev.airUntil = ev.time + 1.05;
+    S.playSound?.("salvo", p.clone(), air ? 0.91 : 0.84, false, ev);
+    clip.flash(ev, p, 5.4, 0xffc879, 0.094);
+  }
+  while (clip.next < strokes && (clip.next * burstLength) / strokes <= t) {
+    const i = clip.next++,
+      seed = id * 2.7 + i * 19.4;
+    const missed = i % 5 !== 0;
+    const mark = paint.clone();
+    if (missed) {
+      const size = (air ? 9 : 16) * (1 + 0.49 * Math.sin(seed));
+      mark.addScaledVector(
+        V(Math.cos(seed * 0.97), Math.sin(seed * 1.41), Math.cos(seed * 2.37)),
+        size,
       );
+    }
+    // Extend the animation beyond the painted accent, preserving the
+    // original line and timing. No further scene events are emitted.
+    const extra = missed ? 1.74 + 0.23 * Math.sin(seed * 0.63) : 1;
+    const end = p.clone().lerp(mark, extra);
+    const start = time + (i * burstLength) / strokes;
+    const pass = air ? 0.405 : 0.52;
     ev.streaks.push({
-      ...straightStreak(
-        a,
-        b,
-        time + i * (air ? 0.062 : 0.051),
-        air ? 0.405 : 0.52,
-      ),
+      ...straightStreak(p, end, start, pass * extra),
+      pass,
+      missed,
       air,
+      bright: i % 3 === 0,
     });
   }
+  const weight = clamp((burstLength + 0.08 - t) / 0.08, 0, 1);
+  const pulse = weight * (0.36 + 0.64 * Math.cos(t * 71) ** 4);
+  w.rig.spin.rotation.x += S.dt * weight * 34;
+  ev.glow.glow(
+    p,
+    clamp(p.distanceTo(S.cam) * 0.07, 4.3, 23) * (0.8 + 0.4 * pulse),
+    1.05 * pulse,
+    0.62,
+  );
+  if (!clip.smoked && t > 0.12) {
+    cloud(p, 1, 1.84, 0.61, 1.81);
+    clip.smoked = true;
+  }
+  return t < burstLength + 0.08;
 }
 function plume(ev, w, mark, id, flash, life) {
   const bend = w.arc.clone().lerp(mark, 0.45);
@@ -125,6 +200,7 @@ export function guardCue(ev, obj, k, finish, now, flash, life) {
     }
     obj.reply = { mark: finish.clone(), index: 0 };
     ev.replies++;
+    poseAt(w, obj.reply.mark, ev.time);
     plume(ev, w, finish, id, flash, life * (1 - k));
     if (air) ev.firstAirReply ??= now.clone();
     else ev.firstSeaReply ??= now.clone();
@@ -199,43 +275,29 @@ export function playAirScene(ev, plane, k, flash) {
   }
 }
 export function bursts(ev) {
-  ev.flares = ev.flares.filter((q) => {
-    const t = ev.time - q.time;
-    if (t > 0.5 || !q.w.group.visible || !S.defenseEnabled) return false;
-    const p = q.w.pulse;
-    const pulse = 0.2 + 0.8 * Math.pow(Math.cos(t * 33), 4);
-    ev.glow.glow(p, 18 + 9 * pulse, 1.16 * pulse, 0.62);
-    if (!q.smoked && t > 0.09) {
-      cloud(p, 1, 3.2, 0.73, 2.1);
-      q.smoked = true;
-    }
-    return true;
-  });
-
+  if (S.defenseEnabled) for (const w of S.wardens) animatePose(w, ev.time);
+  ev.flares = ev.flares.filter((q) => drawBurst(ev, q));
   for (const q of ev.streaks) {
     const t = (ev.time - q.start) / q.life;
-    if (t < 0 || t > 1.08) continue;
-    const a = q.at(t - (q.air ? 0.079 : 0.054)),
+    if (t <= 0 || t >= 1) continue;
+    const a = q.at(t - (0.046 * q.pass) / q.life),
       b = q.at(t);
-    const width = clamp(
-      b.distanceTo(S.cam) * (q.air ? 0.00158 : 0.00114),
-      q.air ? 0.156 : 0.11,
-      q.air ? 1.27 : 0.99,
+    const width = clamp(b.distanceTo(S.cam) * 0.00116, 0.067, 1.18);
+    const fade =
+      clamp((1 - t) / (q.missed ? 0.29 : 0.075), 0, 1) * (q.bright ? 1 : 0.74);
+    ev.light.segment(
+      a,
+      b,
+      width * 2.82,
+      width * 1.6,
+      [1, 0.23, 0.035],
+      0.012 * fade,
+      0.25 * fade,
     );
-    if (q.air)
-      ev.light.segment(
-        a,
-        b,
-        width * 2.6,
-        width * 1.43,
-        [1, 0.32, 0.068],
-        0.015,
-        0.24,
-      );
-    ev.light.segment(a, b, width, width * 0.74, amber, 0.42, 1);
-    ev.light.segment(a, b, width * 0.34, width * 0.35, hot, 0.76, 1);
+    ev.light.segment(a, b, width, width * 0.71, amber, 0.22 * fade, fade);
+    ev.light.segment(a, b, width * 0.38, width * 0.36, hot, 0.55 * fade, fade);
   }
-  ev.streaks = ev.streaks.filter((q) => ev.time - q.start < q.life * 1.08);
+  ev.streaks = ev.streaks.filter((q) => ev.time - q.start < q.life);
   for (const puff of ev.plumes) {
     const age = ev.time - puff.start,
       f = clamp(age / puff.duration, 0, 1);

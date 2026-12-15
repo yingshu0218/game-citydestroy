@@ -19,19 +19,24 @@ export class Districts {
     this.decks = Array.from({ length: 10 }, () => []);
     for (const b of S.houses)
       if (b.style !== "beacon") this.decks[districtOf(b)].push(b);
-    this.cycle = [];
+    this.cycles = new Map();
     this.used = new Set();
     this.previous = [];
   }
-  pick(focus = null, onScreen = false) {
-    if (!this.cycle.length) this.cycle = shuffled(this.decks.map((_, i) => i));
-    let index = this.cycle.length - 1;
+  pick(focus = null, onScreen = false, track = "") {
+    // Independent shuffles, one shared history for simultaneous visual tracks.
+    let cycle = this.cycles.get(track);
+    if (!cycle?.length) {
+      cycle = shuffled(this.decks.map((_, i) => i));
+      this.cycles.set(track, cycle);
+    }
+    let index = cycle.length - 1;
     if (focus) {
       const region = districtOf(focus);
-      const at = this.cycle.indexOf(region);
+      const at = cycle.indexOf(region);
       if (at >= 0) index = at;
     }
-    const district = this.cycle.splice(index, 1)[0];
+    const district = cycle.splice(index, 1)[0];
     const deck = this.decks[district];
     // Maximise separation between recent bursts, with a different shuffle
     // on every play. A location selected by the player influences this deck
@@ -77,7 +82,7 @@ export class Districts {
     this.used.add(b);
     const x = b.x + rnd(-0.32, 0.32) * b.w,
       z = b.z + rnd(-0.32, 0.32) * b.d;
-    const point = { x, z, district };
+    const point = { x, z, district, track };
     this.previous.push(point);
     return point;
   }

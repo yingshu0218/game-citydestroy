@@ -1,6 +1,5 @@
-// Fictional scenery. All silhouettes are static surface art drawn in a
-// common batch, with no simulation or controls for individual hardware.
-import { Batch, PI, S, V } from "./core.js";
+// Fictional shoreline set. The tower silhouette has separate animation layers.
+import { Batch, PI, S, V, T } from "./core.js";
 const olive = 0x5c6544,
   light = 0x808560,
   mat = 0x474e39,
@@ -153,35 +152,110 @@ function truck(g) {
       tube(g, pt(5.93), pt(6.001), 0.488, 0xb6a37a, 12);
     }
 }
-function turret(g) {
-  column(g, 0, 0.034, 0, 2.13, 0.21, 0x68665c, 2.05, 16);
-  column(g, 0, 0.253, 0, 1.66, 0.196, shadow, 1.636);
-  column(g, 0, 0.45, 0, 1.53, 0.67, mat, 1.04);
-  block(g, -0.46, 1.04, 0, 1.44, 0.72, 1.312, olive, 0.31);
-  block(g, -0.58, 1.74, 0, 1.18, 0.88, 1.175, mat, 0.31);
-  column(g, -1.18, 2.62, 0, 0.437, 0.116, olive);
-  for (const s of [-1, 1]) {
-    g.line([s * 1.24, 0.334, 1.19], [s * 2.35, 0.122, 2.18], 0.29, mat);
-    g.line([s * 1.24, 0.334, -1.19], [s * 2.35, 0.122, -2.18], 0.29, mat);
-    const hull = (x, y, d) => [x, y, d * s];
-    const p = [
-      hull(-1.31, 1.265, 1.283),
-      hull(1.34, 1.29, 1.283),
-      hull(0.83, 2.986, 0.978),
-      hull(-1.17, 2.708, 1.091),
-    ];
-    g.face(...p, olive);
-    g.line(p[2], p[3], 0.09, light);
-    g.face(p[1], p[2], hull(0.87, 2.89, 0.52), hull(1.37, 1.33, 0.54), mat);
-    tube(g, hull(0.04, 2.19, 1.179), hull(0.04, 2.19, 1.339), 0.343, mat);
-    tube(g, hull(0.04, 2.19, 1.341), hull(0.04, 2.19, 1.39), 0.172, light);
-    g.box(-1.079, 1.587, s * 1.466, 0.95, 0.53, 0.49, 0x62694e);
-    g.box(-1.079, 1.877, s * 1.466, 0.959, 0.065, 0.51, light);
-    const pt = (t) => [t + 0.078, 2.35 + t * 0.62, s * 0.359];
-    along(g, pt(-0.57), pt(1.37), 0.208, mat);
-    along(g, pt(1.28), pt(4.39), 0.111, 0x3c4041);
-    along(g, pt(4.32), pt(4.65), 0.14, charcoal);
+function turret(scene, group, index) {
+  const ivory = 0xe4e2d5,
+    pearl = 0xbac3c0,
+    blue = 0x485561,
+    iron = 0x26303a,
+    brass = 0xe4a44a,
+    ink = 0x161e27;
+  const pivot = new T.Group(),
+    tilt = new T.Group(),
+    spin = new T.Group();
+  const tip = new T.Object3D();
+  pivot.name = "海隼 · 独立炮塔 " + (index + 1);
+  pivot.position.set(0, 0.41, 5.23);
+  tilt.position.set(0.08, 2.56, 0);
+  tip.position.x = 4.16;
+  group.add(pivot);
+  pivot.add(tilt);
+  tilt.add(spin, tip);
+
+  // Weathered fixed plinth and inset amber paint around the rim.
+  const z = pivot.position.z;
+  column(scene, 0, 0.4, z, 2.23, 0.28, blue, 2.12, 24);
+  column(scene, 0, 0.68, z, 1.95, 0.43, pearl, 1.71, 24);
+  column(scene, 0, 1.11, z, 1.75, 0.094, brass, 1.75, 24);
+  column(scene, 0, 1.2, z, 1.69, 0.21, iron, 1.69, 24);
+  for (let i = 0; i < 12; i++) {
+    const a = (PI * i) / 6;
+    column(
+      scene,
+      2.04 * Math.cos(a),
+      0.67,
+      z + 2.04 * Math.sin(a),
+      0.06,
+      0.07,
+      iron,
+      0.06,
+      6,
+    );
   }
+  const body = new Batch();
+  column(body, 0, 1, 0, 1.74, 0.2, blue, 1.74, 24);
+  block(body, -0.24, 1.2, 0, 1.49, 0.58, 1.32, pearl, 0.3);
+  block(body, -0.83, 1.71, 0, 0.88, 1.68, 0.94, ivory, 0.22);
+  for (const side of [-1, 1]) {
+    const at = side * 1.03;
+    block(body, 0.03, 1.7, at, 0.86, 1.21, 0.28, blue, 0.18);
+    tube(body, [0.08, 2.56, at], [0.08, 2.56, side * 1.36], 0.49, pearl, 16);
+    tube(
+      body,
+      [0.08, 2.56, side * 1.36],
+      [0.08, 2.56, side * 1.41],
+      0.31,
+      iron,
+      16,
+    );
+    tube(
+      body,
+      [0.08, 2.56, side * 1.41],
+      [0.08, 2.56, side * 1.43],
+      0.15,
+      brass,
+      12,
+    );
+    body.box(-1.24, 2.5, side * 0.93, 0.55, 1.03, 0.12, pearl);
+    for (let i = 0; i < 5; i++)
+      body.box(-1.24, 2.27 + i * 0.11, side, 0.4, 0.045, 0.035, blue);
+  }
+  column(body, -0.75, 3.34, 0, 1.05, 0.19, iron, 1.05, 24);
+  column(body, -0.75, 3.53, 0, 1.03, 1.22, ivory, 1.03, 24);
+  column(body, -0.75, 3.77, 0, 1.041, 0.064, pearl, 1.041, 24);
+  column(body, -0.75, 4.56, 0, 1.041, 0.052, pearl, 1.041, 24);
+  for (let i = 0; i < 7; i++) {
+    const a = (i * PI) / 14,
+      b = ((i + 1) * PI) / 14;
+    column(
+      body,
+      -0.75,
+      4.75 + Math.sin(a),
+      0,
+      1.03 * Math.cos(a),
+      Math.sin(b) - Math.sin(a),
+      ivory,
+      1.03 * Math.cos(b),
+      24,
+    );
+  }
+  body.mesh(S.plain, true, true, pivot).name = "象牙白穹顶";
+
+  const shroud = new Batch(),
+    accent = new Batch();
+  block(shroud, 0.25, -0.48, 0, 0.82, 0.96, 0.68, iron, 0.15);
+  tube(shroud, [0.85, 0, 0], [1.44, 0, 0], 0.5, blue, 16, 0.35);
+  tube(shroud, [1.29, 0, 0], [1.37, 0, 0], 0.4, brass, 16);
+  shroud.mesh(S.plain, true, true, tilt).name = "俯仰外壳";
+  for (let i = 0; i < 6; i++) {
+    const y = 0.19 * Math.sin((i * PI) / 3),
+      z = 0.19 * Math.cos((i * PI) / 3);
+    tube(accent, [1.37, y, z], [4.13, y, z], 0.074, i % 2 ? iron : ink, 7);
+  }
+  for (const x of [1.62, 3.16, 3.94])
+    tube(accent, [x, 0, 0], [x + 0.14, 0, 0], 0.29, blue, 14);
+  accent.box(3.98, 0.28, 0, 0.09, 0.04, 0.12, brass);
+  accent.mesh(S.plain, true, true, spin).name = "旋转剪影";
+  return { pivot, tilt, spin, tip };
 }
 export function emplacement(base, group, index) {
   base.box(0, -0.7, 0, 13, 2.16, 24, 0x8c877c);
@@ -201,9 +275,7 @@ export function emplacement(base, group, index) {
   const rack = new Batch().base(0, 0.41, -5.64);
   truck(rack);
   rack.mesh(S.plain, true, true, group).name = "岸防车组";
-  const gun = new Batch().base(0, 0.41, 5.23);
-  turret(gun);
-  gun.mesh(S.plain, true, true, group).name = "岸防炮位";
+  const rig = turret(scene, group, index);
   crew(scene, -2.63, 2.45, 0.28, 1);
   crew(scene, -2.22, 5.97, 0.26, 0);
   crew(scene, -4.24, -3.53, -0.19, 0);
@@ -283,5 +355,5 @@ export function emplacement(base, group, index) {
       );
   }
   scene.mesh(S.plain, true, true, group).name = "海岸值守区";
-  return { arc: V(3.84, 8.29, -5.64), pulse: V(4.73, 5.64, 5.23) };
+  return { arc: V(3.84, 8.29, -5.64), rig };
 }

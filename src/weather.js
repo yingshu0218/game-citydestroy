@@ -19,7 +19,7 @@ import {
 } from "./core.js";
 const atmos = `
 uniform float tick,storm,wet,rain,day,lit,warmth,exposureShift;
-uniform vec4 horizons[3];
+uniform vec4 horizons[${U.horizons.value.length}];
 uniform vec3 sun;
 uniform vec2 flow,drift,seaFlow;
 uniform float seaTime,tide,squall;
@@ -55,7 +55,7 @@ vec3 skyColor(vec3 ray){
    vec3 reduced=c*tint/(.92+energy*1.14);
    reduced+=day*(1.-storm)*vec3(.24,.082,.021)*pow(spec,36.);
    c=mix(c,reduced,exposureShift);
-   for(int i=0;i<3;i++){
+   for(int i=0;i<${U.horizons.value.length};i++){
      vec3 sep=ray-normalize(horizons[i].xyz-cameraPosition);
      c+=vec3(1.,.29,.046)*horizons[i].w*.25*exp(-dot(sep,sep)*104.);
    }
@@ -293,7 +293,7 @@ export function setupWeather() {
       water*=mix(vec3(1.),vec3(.41,.54,.69),exposureShift);
       water/=1.+.63*dot(water,vec3(.25,.55,.2))*exposureShift;
       vec2 viewRay=normalize(p.xz-cameraPosition.xz+vec2(.0001));
-      for(int i=0;i<3;i++){
+      for(int i=0;i<${U.horizons.value.length};i++){
         vec4 lamp=horizons[i];
         if(lamp.w>.002){
           vec2 off=lamp.xz-cameraPosition.xz;

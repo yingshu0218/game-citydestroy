@@ -11,7 +11,7 @@ export function contact(start, end) {
   const hits = [];
   for (const block of S.blocks.values()) {
     const mesh = block.mesh;
-    if (!mesh) continue;
+    if (!mesh || !mesh.geometry.drawRange.count) continue;
     const geo = mesh.geometry;
     if (!geo.boundingSphere) geo.computeBoundingSphere();
     const sphere = geo.boundingSphere;
@@ -20,6 +20,10 @@ export function contact(start, end) {
       (distance + sphere.radius) ** 2
     )
       continue;
+    // A block can contain a whole row of houses. Cache a tighter vertical
+    // bound so overhead effects skip the triangles of every roof below.
+    if (!geo.boundingBox) geo.computeBoundingBox();
+    if (Math.min(start.y, end.y) > geo.boundingBox.max.y + 0.018) continue;
     ray.intersectObject(mesh, false, hits);
   }
   if (Math.min(start.z, end.z) < -520 && Math.max(start.z, end.z) > -830) {

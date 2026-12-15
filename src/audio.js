@@ -6,7 +6,7 @@ import { S, V, clamp, rnd } from "./core.js";
 // offline use. Each row sets sample choice, retrigger gap, range of speeds,
 // relative level and low-pass ceiling. There are no pitched UI oscillators.
 const banks = {
-  salvo: ["snapA snapB", 0.255, 0.91, 1.08, 1.08, 10100],
+  salvo: ["coastA coastB", 0.19, 0.95, 1.055, 1.04, 10900],
   airCrack: ["pressureA pressureB", 0.172, 0.88, 1.084, 1.17, 11900],
   slip: ["airRush", 0.85, 0.94, 1.08, 0.96, 11700],
   rumble: ["rumble", 0.84, 0.87, 1.06, 0.72, 352],
@@ -576,7 +576,7 @@ function closeSweeps() {
 }
 function updateSweeps(t) {
   const ev = S.invasion;
-  if (!ev || ev.time < 4.8 || ev.time > 15) {
+  if (!ev || !ev.fired.rain || ev.time > 15) {
     if (sweeps.size) closeSweeps();
     return;
   }

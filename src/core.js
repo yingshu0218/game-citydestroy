@@ -82,6 +82,7 @@ export const S = {
   day: 1,
 };
 export const uniform = (value) => ({ value });
+export const fleetSize = 5;
 export const U = {
   tick: uniform(0),
   storm: uniform(0),
@@ -94,7 +95,9 @@ export const U = {
   clockHour: uniform(16),
   lit: uniform(0),
   exposureShift: uniform(0),
-  horizons: uniform(Array.from({ length: 3 }, () => new T.Vector4(0, 0, 0, 0))),
+  horizons: uniform(
+    Array.from({ length: fleetSize }, () => new T.Vector4(0, 0, 0, 0)),
+  ),
   embers: uniform(Array.from({ length: 5 }, () => new T.Vector4(0, 0, 0, 0))),
   warmth: uniform(0),
 };

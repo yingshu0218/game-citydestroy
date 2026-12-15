@@ -131,7 +131,7 @@ function cards() {
     }
     if (isInvasion(i)) {
       a.classList.add("invade");
-      a.title = "6 · 敌军入侵　舰队炮击、导弹雨、轰炸机与战机扫射";
+      a.title = "6 · 敌军入侵　5 艘舰齐射 · 150 枚导弹 · 轰炸机与战机扫射";
     }
     a.querySelector(".art").style.backgroundImage =
       'url("' +
@@ -268,7 +268,7 @@ export function dialog(type) {
         ["向左转 / 向右转", "Q / E"],
         ["自由转动视角", "右键拖动或方向键"],
         ["切换能力", "策略 1 – 7 ／ 第一人称 1 – 3"],
-        ["敌军入侵", "按 6 开始，点击城区调整后续落点"],
+        ["敌军入侵", "按 6 开始，齐射随机覆盖全城。点「看阵地」近看守军"],
         ["海岸守军", "按 B 开关反击。按 G 跟拍，观察机翼旁的空爆"],
         ["黑洞", "按 3 后点击场景，物体会被拉脱、吞没"],
         ["桥区", "从地点菜单前往海湾大桥或海滨立交"],
@@ -399,10 +399,10 @@ export function ui() {
       ? last
       : S.wardens.find((w) => w.group.visible);
     if (!w) return;
-    const p = w.group.position;
+    const p = w.group.localToWorld(w.rig.pivot.position.clone());
     setMode(0);
     closePop();
-    S.fly(V(p.x + 22, 14, p.z + 24), -0.74, -0.285);
+    S.fly(V(p.x - 10, 5.7, p.z + 10), 0.99, -0.055);
   };
   $("#places").onclick = () => pop("#locationList", "#places");
   $("#weather").onclick = () => {
@@ -526,7 +526,7 @@ function drawMap(el, x, z, k) {
   }
   if (S.invasion && S.defenseEnabled) {
     for (const { w, time } of S.invasion.flares) {
-      if (!w.group.visible) continue;
+      if (!w.group.visible || S.invasion.time < time) continue;
       ctx.beginPath();
       ctx.arc(
         w.pulse.x,
@@ -597,7 +597,7 @@ function invasionUI() {
       : "敌军炮击"
     : isInvasion()
       ? S.invasion
-        ? "调整落点"
+        ? "标记城区"
         : "敌军入侵"
       : S.mode
         ? "发射"
@@ -652,11 +652,22 @@ function invasionUI() {
     const tag = $("#protect span");
     if (tag.textContent !== status) tag.textContent = status;
     const totals =
-      ev.airPasses && on
-        ? "打断 " + ev.disrupted + "　击退 " + ev.repelled
-        : "拦截 " + ev.intercepted + "　击退 " + ev.repelled;
+      ev.phase < 2 && !ev.airPasses
+        ? "导弹 " +
+          ev.fired.rain +
+          "/" +
+          ev.rainCount +
+          "　拦截 " +
+          ev.intercepted
+        : ev.airPasses && on
+          ? "打断 " + ev.disrupted + "　击退 " + ev.repelled
+          : "拦截 " + ev.intercepted + "　击退 " + ev.repelled;
     const report =
-      "拦截 " +
+      "舰炮 " +
+      ev.fired.shell +
+      " · 导弹 " +
+      ev.fired.rain +
+      " · 拦截 " +
       ev.intercepted +
       " · 击退 " +
       ev.repelled +

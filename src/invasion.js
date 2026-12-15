@@ -1,10 +1,11 @@
-import { guardCue, bursts, playAirScene } from "./wardens.js";
+import { guardCue, bursts, playAirScene, restTowers } from "./wardens.js";
 import { contact } from "./intersection.js";
 import {
   T,
   V,
   S,
   U,
+  fleetSize,
   openWater,
   coast,
   ground,
@@ -18,6 +19,7 @@ import {
   hazeFleet,
   panorama,
   SkyTrails,
+  trailLifetime,
   Firelight,
   lightFrame,
   clearLight,
@@ -36,7 +38,7 @@ import {
 
 // A single game-time clock owns the entire scripted event. No browser
 // timeouts, including for the last projectiles in flight.
-export const phaseNames = ["舰队炮击", "导弹雨", "轰炸机群", "战机扫射"];
+export const phaseNames = ["舰队齐射", "密集弹雨", "轰炸机群", "战机扫射"];
 export const cuts = [0, 4.85, 14.78, 20.1, 30.5];
 export const duration = cuts[4];
 const WARM = 0xff782b,
@@ -179,11 +181,12 @@ function hull(ev, index) {
   mesh.castShadow = mesh.receiveShadow = true;
   const wake = wakeMesh();
   mesh.add(wake);
-  mesh.scale.setScalar([1.54, 1.67, 1.32][index]);
+  mesh.scale.setScalar([1.36, 1.59, 1.41, 1.57, 1.33][index]);
   ev.root.add(mesh);
   const z =
-    clamp((ev.focus.z + 42) * 0.34, -51, 131) + [-557, -345, -96][index];
-  const x = [1214, 1460, 1306][index];
+    clamp((ev.focus.z + 42) * 0.22, -44, 75) +
+    [-638, -426, -232, -35, 162][index];
+  const x = [1379, 1440, 1424, 1381, 1368][index];
   const nav = glow(ev, mesh, 0xff3d1a, 4.8, -2.56, 25.9);
   return { mesh, wake, nav, x, z, index };
 }
@@ -371,20 +374,24 @@ function aircraftFrame(ev, t) {
   }
 }
 
-export const waveSize = 18;
+const waves = 3,
+  perShip = 10;
+export const waveSize = fleetSize * perShip;
+const rainCount = waves * waveSize;
 function schedule(planes) {
   const list = [];
   const add = (when, kind, id, i) => list.push({ when, kind, id, i });
-  for (let i = 0; i < 18; i++)
-    add(1.05 + i * 0.198 + rnd(-0.039, 0.039), "shell", i % 3, i);
-  for (let group = 0; group < 3; group++)
-    for (let i = 0; i < waveSize; i++)
-      add(
-        4.89 + group * 1.655 + i * 0.08 + rnd(-0.029, 0.029),
-        "rain",
-        (i + group) % 3,
-        group * waveSize + i,
-      );
+  // Each ship shares two flashes per wave between the two animations.
+  let shell = 0;
+  for (let wave = 0; wave < waves; wave++)
+    for (let j = 0; j < perShip; j++)
+      for (let ship = 0; ship < fleetSize; ship++) {
+        const when =
+          1.05 + wave * 2.88 + j * 0.245 + ship * 0.028 + rnd(-0.014, 0.014);
+        const i = wave * waveSize + j * fleetSize + ship;
+        if (j === 0 || j === 5) add(when, "shell", ship, shell++);
+        add(when, "rain", ship, i);
+      }
   for (const { start, span, heavy, index } of planes) {
     const kind = heavy ? "bomb" : index % 2 ? "streak" : "rocket";
     const n = heavy ? 8 : kind === "streak" ? 18 : 6;
@@ -408,7 +415,7 @@ function destination(ev, slot) {
   const { kind, id, when } = slot;
   let at;
   if (kind === "rain" || kind === "shell") {
-    const pick = ev.city.pick(ev.city.cycle.length === 0 ? ev.focus : null);
+    const pick = ev.city.pick(null, false, kind);
     at = V(pick.x, 0, pick.z);
   } else {
     const plane = ev.planes[id];
@@ -469,7 +476,7 @@ function launch(ev, slot, elapsed) {
     kind === "shell"
       ? V(-26, 8.9, 0)
       : kind === "rain"
-        ? V(((i % 5) - 2) * 6, 8, 0)
+        ? V(((Math.floor(i / fleetSize) % 5) - 2) * 6, 8, 0)
         : kind === "bomb"
           ? V(-1, -2, 0)
           : V(-6, -0.6, (i % 2 ? 1 : -1) * 1.61);
@@ -482,6 +489,7 @@ function launch(ev, slot, elapsed) {
     end,
     kind,
     i,
+    ship: sea ? id : null,
     sway: Math.sin(i * 3.42 + 0.4) * 32,
     spec,
     life,
@@ -599,7 +607,7 @@ function shotFrame(ev, q) {
     q.prev.copy(p);
   } else p.copy(q.prev);
   if (kind === "rain") {
-    if (q.touch !== null && q.age - q.touch > 3.55) return false;
+    if (q.touch !== null && q.age - q.touch > trailLifetime) return false;
     if (
       !q.sound &&
       q.touch === null &&
@@ -739,6 +747,7 @@ export function beginInvasion(point) {
     recent: [],
     city: new Districts(),
     waveSize,
+    rainCount,
     next: 0,
     heads: [],
     flarePool: [],
@@ -776,8 +785,8 @@ export function beginInvasion(point) {
   });
   ev.light = new Ribbons(ev.root, true);
   ev.smoke = new Ribbons(ev.root, false);
-  ev.trails = new SkyTrails(ev.root);
-  ev.glow = new Firelight(ev.root);
+  ev.trails = new SkyTrails(ev.root, rainCount);
+  ev.glow = new Firelight(ev.root, rainCount + 84);
   for (let i = 0; i < 36; i++) {
     const head = glow(ev, ev.root, 0xffbb4e, 0);
     head.visible = false;
@@ -786,7 +795,7 @@ export function beginInvasion(point) {
     node.visible = false;
     ev.flarePool.push({ node, life: 0, age: 0 });
   }
-  for (let i = 0; i < 3; i++) ev.fleet.push(hull(ev, i));
+  for (let i = 0; i < fleetSize; i++) ev.fleet.push(hull(ev, i));
   hazeFleet(ev);
   shipFrame(ev, 0);
   routes(ev.focus).forEach((route, index) => addFlight(ev, index, route));
@@ -800,6 +809,7 @@ export function endInvasion() {
   const ev = S.invasion;
   if (!ev) return;
   leaveFlight(true);
+  restTowers();
   ev.root.removeFromParent();
   const materials = new Set(),
     geometries = new Set();

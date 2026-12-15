@@ -91,7 +91,7 @@ export function hazeFleet(ev) {
     const image = new T.Mesh(sprite, mat);
     image.renderOrder = 1;
     image.frustumCulled = false;
-    image.scale.setScalar([1.54, 1.67, 1.32][ship.index]);
+    image.scale.copy(ship.mesh.scale);
     ev.root.add(image);
     ship.haze = image;
   }
@@ -102,7 +102,7 @@ export function hazeFleet(ev) {
 // when the player aims at a different district or takes over the view.
 export function panorama(ev) {
   const { focus } = ev,
-    mid = ev.fleet[1].mesh.position;
+    mid = ev.fleet[Math.floor(ev.fleet.length / 2)].mesh.position;
   const bearing = Math.atan2(mid.x - focus.x, focus.z - mid.z);
   const ty = Math.tan((S.camera.fov * PI) / 360);
   const span = Math.atan(ty * S.camera.aspect);
@@ -122,7 +122,10 @@ export function panorama(ev) {
         Math.atan2(p.x - x, z - p.z),
       );
       const far = Math.max(...edges);
-      const yaw = Math.max(lead + span * 0.57, far - span * 0.916);
+      const yaw = Math.max(
+        lead + span * 0.57,
+        far - span * (0.902 - 0.079 * narrow),
+      );
       const top = focus.y;
       const depth = d * Math.cos(yaw - lead);
       const preferred = (0.53 * ty + 0.09) * depth + 0.74 * top;
@@ -161,10 +164,12 @@ export function panorama(ev) {
 
 // A continuous strip follows each visible path. An age field drives the
 // change from a small hot center to sunlit expanding, wind-torn smoke.
+const trailDetail = 20;
+export const trailLifetime = 3.55;
 export class SkyTrails {
-  constructor(parent) {
+  constructor(parent, count) {
     const g = new T.BufferGeometry(),
-      cap = 112 * 54;
+      cap = (Math.ceil(trailDetail * trailLifetime) + 1) * count;
     const dynamic = (name, n) => {
       const data = new T.BufferAttribute(
         new Float32Array(2 * cap * n),
@@ -231,7 +236,7 @@ export class SkyTrails {
        vec3 soot=mix(vec3(.145,.155,.224),vec3(1.,.945,.84),crown)*(.4+.6*day)*(1.-storm*.18);
        vec3 smoke=mix(soot,vec3(1.,.52,.087),hot);
        float fade=(1.-smoothstep(.59,3.54-storm*.81,age));
-       gl_FragColor=vec4(smoke,mask*p.w*fade*(.88+.17*n));
+       gl_FragColor=vec4(smoke,mask*p.w*fade*(.61+.15*n));
        `) +
           `
       }`,
@@ -246,9 +251,9 @@ export class SkyTrails {
   draw(q, trace) {
     const elapsed = q.touch ?? q.age;
     const linger = q.age - elapsed;
-    const span = Math.min(elapsed, 3.55 - linger);
+    const span = Math.min(elapsed, trailLifetime - linger);
     if (span <= 0) return;
-    const steps = Math.max(2, Math.ceil(span * 27));
+    const steps = Math.max(2, Math.ceil(span * trailDetail));
     const previous = V(),
       normal = V(),
       tangent = V(),
@@ -271,7 +276,7 @@ export class SkyTrails {
       }
       const dist = Math.max(78, p.distanceTo(S.cam));
       const width =
-        1.46 + dist * 0.0059 + (1.54 + dist * 0.0017) * Math.sqrt(age);
+        1.32 + dist * 0.0046 + (1.22 + dist * 0.0014) * Math.sqrt(age);
       if (j === 0) {
         previous.copy(p);
         lastWidth = width;
@@ -336,17 +341,17 @@ export class SkyTrails {
 // Broad, warm scattering in the haze, a small hot point, and faint horizontal
 // glints are batched together for the entire sky, including shoreline flashes.
 export class Firelight {
-  constructor(parent) {
+  constructor(parent, capacity = 84) {
     const g = new T.InstancedBufferGeometry();
     const quad = new T.PlaneGeometry(1, 1);
     g.setIndex(quad.index);
     g.setAttribute("position", quad.attributes.position);
     this.sizes = new T.InstancedBufferAttribute(
-      new Float32Array(84 * 4),
+      new Float32Array(capacity * 4),
       4,
     ).setUsage(T.DynamicDrawUsage);
     this.settings = new T.InstancedBufferAttribute(
-      new Float32Array(84 * 2),
+      new Float32Array(capacity * 2),
       2,
     ).setUsage(T.DynamicDrawUsage);
     g.setAttribute("location", this.sizes);
@@ -384,7 +389,7 @@ export class Firelight {
     parent.add(mesh);
   }
   glow(p, diameter, level, streak = 0.2) {
-    if (this.count >= 84 || level < 0.004) return;
+    if (this.count >= this.sizes.count || level < 0.004) return;
     this.sizes.setXYZW(this.count, p.x, p.y, p.z, diameter);
     this.settings.setXY(this.count++, level, streak);
   }

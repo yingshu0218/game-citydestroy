@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { T, V, S, U, Batch, road, coast, surfaceHeight } from "./src/core.js";
-import { city, geometryFor, living } from "./src/city.js";
+import { city, geometryFor, living, dirty, rebuild } from "./src/city.js";
 import { Structure, cleave, boxes } from "./src/structure.js";
 import {
   physics,
@@ -14,6 +14,7 @@ import { waterHeight } from "./src/weather.js";
 import fs from "node:fs";
 import {
   beginInvasion,
+  frameInvasion,
   endInvasion,
   invasionFrame,
   duration,
@@ -326,7 +327,7 @@ test("敌军入侵从海上开始，依次完成四波，攻击接触前没有�
   S.cool[5] = 0.47;
   assert(beginInvasion());
   const ev = S.invasion;
-  assert.equal(ev.fleet.length, 3);
+  assert.equal(ev.fleet.length, 5);
   assert.equal(ev.planes.length, 9);
   assert.equal(S.cool[5], 0.47);
   assert.equal(beginInvasion(), false);
@@ -359,9 +360,9 @@ test("敌军入侵从海上开始，依次完成四波，攻击接触前没有�
   assert(S.defenseEnabled);
   assert(ev.firstSeaReply.x > 900);
   assert(ev.firstAirReply.x > 300);
-  assert.equal(ev.intercepted, 18);
+  assert.equal(ev.intercepted, 50);
   assert.equal(ev.repelled, 3);
-  assert.equal(ev.replies, 27);
+  assert.equal(ev.replies, 59);
   assert.equal(ev.airPasses, 24);
   assert.equal(ev.airPops, 24);
   assert.equal(ev.disrupted, 6);
@@ -389,8 +390,8 @@ test("敌军入侵从海上开始，依次完成四波，攻击接触前没有�
     Object.keys(ev.fired).map((k) => [k, ev.fired[k] + ev.prevented[k]]),
   );
   assert.deepEqual(scheduled, {
-    shell: 18,
-    rain: 54,
+    shell: 30,
+    rain: 150,
     bomb: 24,
     streak: 54,
     rocket: 18,
@@ -399,13 +400,16 @@ test("敌军入侵从海上开始，依次完成四波，攻击接触前没有�
     { ...ev.landed, rain: ev.landed.rain + ev.intercepted },
     ev.fired,
   );
-  assert.equal(ev.landed.rain, 36);
-  assert.equal(ev.city.used.size, 72);
-  for (let i = 0; i < 70; i += 10) {
-    assert.equal(
-      new Set(ev.city.previous.slice(i, i + 10).map((p) => p.district)).size,
-      10,
-    );
+  assert.equal(ev.landed.rain, 100);
+  assert.equal(ev.city.used.size, 180);
+  for (const track of ["shell", "rain"]) {
+    const points = ev.city.previous.filter((p) => p.track === track);
+    assert.equal(points.length, ev.fired[track]);
+    for (let i = 0; i < points.length; i += 10)
+      assert.equal(
+        new Set(points.slice(i, i + 10).map((p) => p.district)).size,
+        10,
+      );
   }
   assert(ev.time >= duration && ev.time < duration + 0.051);
   assert(S.damage > 0 && S.houses.some((b) => b.loss > 0));
@@ -452,6 +456,97 @@ test("暂停和重新选择城区不会复启动画。提前结束、重建后�
   assert(!S.invasion && !S.damage && !S.actors.length);
   assert.equal(S.scene.children.length, base);
 });
+test("相邻建筑连续受损只移出自身的三角面，重建恢复街区的原始索引", () => {
+  const base = invasionScene();
+  const block = [...S.blocks.values()].find(
+    (b) => b.list.length >= 3 && b.list.length <= 5,
+  );
+  const geo = block.mesh.geometry,
+    original = geo.index.array.slice();
+  const pristine = [...block.list];
+  let remaining = original.length;
+  for (const b of pristine) {
+    const { start, end } = block.ranges.find((item) => item.b === b);
+    b.structure = new Structure(b);
+    dirty(b);
+    rebuild();
+    remaining -= end - start;
+    assert.equal(block.mesh.geometry, geo);
+    assert.equal(geo.drawRange.count, remaining);
+    assert(b.block !== block && b.block.mesh);
+    const expected = block.ranges
+      .filter((r) => r.b.block === block)
+      .flatMap((r) => Array.from(original.subarray(r.start, r.end)));
+    assert.deepEqual(
+      Array.from(geo.index.array.subarray(0, remaining)),
+      expected,
+    );
+  }
+  resetPhysics();
+  assert.equal(geo.drawRange.count, original.length);
+  assert.deepEqual(geo.index.array, original);
+  assert(pristine.every((b) => b.block === block));
+  assert.equal(S.scene.children.length, base);
+});
+test("横竖屏全景中五个舰影同时入画并各自留有间隙", () => {
+  const base = invasionScene();
+  const original = S.fly;
+  const { aspect, fov } = S.camera;
+  try {
+    for (const focus of [
+      null,
+      V(20, 20, -690),
+      V(-390, 0, -120),
+      V(-91, 0, 250),
+      V(0, 0, -250),
+    ]) {
+      beginInvasion(focus);
+      for (const [w, h] of [
+        [320, 720],
+        [393, 852],
+        [768, 1024],
+        [1360, 820],
+        [1920, 1080],
+        [2560, 1080],
+      ]) {
+        S.camera.aspect = w / h;
+        S.camera.fov = 52 + T.MathUtils.clamp((1.1 - w / h) * 36, 0, 24);
+        const cam = S.camera.clone();
+        cam.updateProjectionMatrix();
+        S.fly = (v, y, p) => {
+          cam.position.copy(v);
+          cam.rotation.set(p, -y, 0, "YXZ");
+          cam.updateMatrixWorld();
+        };
+        frameInvasion();
+        const right = V(1, 0, 0).applyQuaternion(cam.quaternion);
+        let edge = -1;
+        for (const { haze } of S.invasion.fleet) {
+          const [left, rightEdge] = [-41, 41].map((sign) =>
+            haze.position
+              .clone()
+              .addScaledVector(right, sign * haze.scale.x)
+              .project(cam),
+          );
+          assert(
+            left.x > edge &&
+              rightEdge.x < 1 &&
+              Math.abs(left.y) < 1 &&
+              left.z < 1,
+          );
+          edge = rightEdge.x;
+        }
+      }
+      endInvasion();
+    }
+  } finally {
+    S.fly = original;
+    Object.assign(S.camera, { aspect, fov });
+    S.camera.updateProjectionMatrix();
+    endInvasion();
+  }
+  assert.equal(S.scene.children.length, base);
+});
 test("舰影远离海岸，三组烟带共享渲染资源，提前结束后清除海面反光、声音和局部照明", () => {
   const base = invasionScene();
   let stops = 0;
@@ -482,13 +577,24 @@ test("舰影远离海岸，三组烟带共享渲染资源，提前结束后清�
     }
   }
   assert.equal(ev.phase, 1);
-  assert(maxRain >= 41);
-  assert.equal(ev.fired.rain, 54);
-  for (const id of [0, 1, 2])
-    assert.equal(
-      ev.slots.filter((q) => q.kind === "rain" && q.id === id).length,
-      18,
-    );
+  assert(maxRain >= 82);
+  assert.equal(ev.fired.rain, 150);
+  assert.equal(ev.fired.shell, 30);
+  assert.equal(U.horizons.value.length, 5);
+  for (const ship of ev.fleet) {
+    assert(ship.mesh.scale.equals(ship.haze.scale));
+    const same = ev.slots.filter((q) => q.id === ship.index);
+    const shells = same.filter((q) => q.kind === "shell"),
+      rain = same.filter((q) => q.kind === "rain");
+    assert.equal(shells.length, 6);
+    assert.equal(rain.length, 30);
+    for (const q of shells) assert(rain.some((r) => r.when === q.when));
+    for (let i = 0; i < 3; i++)
+      assert.equal(
+        rain.filter((r) => Math.floor(r.i / ev.waveSize) === i).length,
+        10,
+      );
+  }
   for (const shot of ev.shots.filter((q) => q.kind === "rain"))
     assert(shot.source.x > 1100);
   assert(
@@ -848,8 +954,8 @@ test("关闭守军，全部来袭物和飞行事件恢复原有数量", () => {
     physicsFrame();
   }
   assert.deepEqual(ev.fired, {
-    shell: 18,
-    rain: 54,
+    shell: 30,
+    rain: 150,
     bomb: 24,
     streak: 54,
     rocket: 18,
@@ -921,6 +1027,61 @@ test("大范围黑洞会移交并吞没原物体，结束后无残留，重建�
 import { straightStreak } from "./src/wardens.js";
 import { displaced } from "./src/distress.js";
 import { crushPortions } from "./src/physics.js";
+test("六座炮塔独立转动，曳光从动画端点出发，未命中的光迹飞越原画面位置后淡出", () => {
+  const base = invasionScene();
+  S.dt = 1 / 60;
+  const sounds = [];
+  S.playSound = (name, p, level, moving, owner) => {
+    if (name === "salvo") sounds.push({ p, owner });
+  };
+  beginInvasion();
+  const ev = S.invasion;
+  const initial = S.wardens.map((w) => w.pulse.clone());
+  for (let n = 0; n < 157 && !ev.streaks.some((q) => q.missed); n++)
+    invasionFrame();
+  const w = ev.lastStation,
+    q = ev.streaks.find((q) => q.missed);
+  assert(w && q);
+  assert.equal(new Set(S.wardens.map((w) => w.rig.pivot)).size, 6);
+  assert(sounds.some((s) => s.owner === ev && s.p.equals(w.pulse)));
+  assert(!w.pulse.equals(initial[S.wardens.indexOf(w)]));
+  assert(w.rig.tip.getWorldPosition(V()).equals(q.at(0)));
+  assert(w.rig.spin.rotation.x > 0);
+  assert(S.wardens.some((s) => s.rig.spin.rotation.x === 0));
+  const origin = q.at(0),
+    mark = q.at(q.pass / q.life),
+    end = q.at(1);
+  assert(mark.distanceTo(origin) < end.distanceTo(origin));
+  const t = ev.time;
+  S.paused = true;
+  invasionFrame();
+  assert.equal(t, ev.time);
+  S.paused = false;
+  changeDefense();
+  const count = sounds.length;
+  while (ev.time < q.start + q.pass + 0.12) invasionFrame();
+  assert(ev.streaks.includes(q) && !ev.flares.length);
+  assert.equal(sounds.length, count);
+  const continued = q.at((ev.time - q.start) / q.life);
+  assert(continued.distanceTo(origin) > mark.distanceTo(origin));
+  assert(
+    Math.abs(
+      continued.distanceTo(origin) +
+        continued.distanceTo(end) -
+        origin.distanceTo(end),
+    ) < 1e-6,
+  );
+  while (ev.time < q.start + q.life + 0.1) invasionFrame();
+  assert(!ev.streaks.includes(q));
+  endInvasion();
+  assert(
+    S.wardens.every((w, i) => w.pulse.equals(initial[i]) && w.pose === null),
+  );
+  delete S.playSound;
+  resetFX();
+  resetPhysics();
+  assert.equal(S.scene.children.length, base);
+});
 test("短曳光离开起点后固定为一条直线，移动场景对象不会改变已生成的动画", () => {
   const a = V(3, 5, 7),
     b = V(21, 27, 45);
@@ -1021,8 +1182,10 @@ test("首次远海演出结束后仍可开启对空交火，中断的是单次�
   resetPhysics();
   assert.equal(S.scene.children.length, base);
 });
-test("七段新录音、低频和混响模块都随离线源码提供", () => {
+test("海岸连发录音、低频和混响模块都随离线源码提供", () => {
   for (const name of [
+    "coastA",
+    "coastB",
     "snapA",
     "snapB",
     "pressureA",
@@ -1317,7 +1480,7 @@ test("坍塌低频只来自运动中的结构，跟随速度、规模、距离�
 });
 test("声音包覆盖天气、脚步、树木、不同材质和结构低频，无外部音源依赖", () => {
   const files = fs.readdirSync("audio").filter((f) => f.endsWith(".mp3"));
-  assert(files.length >= 71);
+  assert(files.length >= 73);
   for (const key of [
     "landslide",
     "breakA",

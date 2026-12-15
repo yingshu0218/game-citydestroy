@@ -352,3 +352,10 @@ as Falling Rock by spookymodem and Rumble/Explosion by Michel Baradari
 stereo balance, resampling, changing playback speed and MP3 encoding.
 The game renders room reflections at run time. The linked audio excerpts
 are stereo renders from the game simulation with fades and level trims.
+
+Coastal tower foley (2.12)
+coastA and coastB are new edited mixes of snapA/B, pressureA/B, turbine
+and clack. See the original recording credits and license links above
+under Flyover sound design (2.7) and 100 CC0 SFX by rubberduck.
+Edits include chopping, resampling, filtering, layering, volume shaping,
+short echoes and MP3 encoding. No artist endorsement is implied.

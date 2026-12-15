@@ -364,7 +364,7 @@ export function geometryFor(g, b, lo, hi) {
 export function dirty(b) {
   // Leave the untouched scenery batched. During a failure only the affected
   // building is remeshed. On reset it goes back into its original batch.
-  if (b.structure && !b.homeBlock && b.block.list.length > 1) {
+  if (b.structure && !b.homeBlock && b.block.ranges) {
     const block = (b.homeBlock = b.block);
     block.list.splice(block.list.indexOf(b), 1);
     groups.add(block);
@@ -380,16 +380,44 @@ export function dirty(b) {
   }
   groups.add(b.block);
 }
+// A raid may damage several neighbours in consecutive frames. Keep the
+// pristine vertices on the GPU. Only the indices of still-intact buildings
+// belong to this draw call. The rest now have their own deformable meshes.
+function refreshBatch(block) {
+  const geo = block.mesh.geometry,
+    index = geo.index;
+  const original = (block.pristine ??= index.array.slice());
+  let count = 0;
+  for (const { b, start, end } of block.ranges) {
+    if (b.block !== block) continue;
+    index.array.set(original.subarray(start, end), count);
+    count += end - start;
+  }
+  geo.setDrawRange(0, count);
+  index.clearUpdateRanges();
+  if (count) {
+    index.addUpdateRange(0, count);
+    index.needsUpdate = true;
+  }
+  if (count === original.length) block.pristine = null;
+}
 export function rebuild() {
   if (!groups.size) return;
   for (let block of groups) {
+    if (block.ranges) {
+      refreshBatch(block);
+      continue;
+    }
     clearMesh(block.mesh);
     const g = new Batch();
+    if (block.list.length > 1) block.ranges = [];
     for (const b of block.list)
       if (b.top > 0) {
         g.base(b.x, 0, b.z);
+        const start = g.idx.length;
         if (b.structure) b.structure.draw(g, block.list.length === 1);
         else geometryFor(g, b, 0, b.h);
+        block.ranges?.push({ b, start, end: g.idx.length });
       }
     block.mesh = g.p.length ? g.mesh() : null;
   }
