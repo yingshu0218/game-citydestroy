@@ -17,6 +17,7 @@ export const pick = (arr) => arr[Math.floor(rand(0, arr.length))];
 export const road = (z) => -18 + 0.00051 * (z + 58) ** 2;
 export const coast = (z) =>
   road(z) + 36 + 3.5 * Math.sin(0.033 * z) + 3 * Math.sin(0.071 * z);
+export const beachGaps = [-30, 162, -270];
 export const reef = { x: 59, z: -117, r: 14 };
 export const onReef = (x, z) =>
   (x - reef.x) ** 2 + (z - reef.z) ** 2 <= reef.r ** 2;
@@ -61,6 +62,8 @@ export const S = {
   sunVec: V(1, 0.6, -0.9).normalize(),
   mode: 0,
   selected: [0, 0],
+  operations: [],
+  rider: null,
   paused: false,
   aimX: 0,
   aimY: 0,

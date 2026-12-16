@@ -1,3 +1,9 @@
+import {
+  setupOperations,
+  operationsHUD,
+  operationTray,
+} from "./operationDesk.js";
+import { running, operationAt } from "./operations.js";
 import { initDesk, tideUI, exitSurge } from "./surgeDesk.js";
 import {
   displayObservation,
@@ -99,11 +105,15 @@ export function choose(index, trigger = false) {
   $$(".card").forEach((a, i) =>
     a.setAttribute("aria-pressed", String(i === index)),
   );
+  $$(".opLaunch").forEach((a, i) =>
+    a.setAttribute("aria-pressed", String(index === 7 + i)),
+  );
   device();
   if (trigger && isEvent(index)) startEvent();
 }
 function cards() {
-  const arr = tools[S.mode];
+  const arr = tools[S.mode].slice(0, 7);
+  $("#hud").classList.toggle("onFoot", !!S.mode);
   $("#actions").classList.toggle("fps", !!S.mode);
   $("#actions").innerHTML = arr
     .map(
@@ -146,6 +156,7 @@ function cards() {
       ] +
       '")';
   });
+  operationTray(choose, stopEvent);
   choose(S.selected[S.mode]);
 }
 export function setMode(k) {
@@ -267,15 +278,17 @@ export function dialog(type) {
         ["升高 / 降低", "Z / C（策略模式）"],
         ["向左转 / 向右转", "Q / E"],
         ["自由转动视角", "右键拖动或方向键"],
-        ["切换能力", "策略 1 – 7 ／ 第一人称 1 – 3"],
+        ["切换能力", "策略 1 – 9、0 ／ 第一人称 1 – 3"],
         ["敌军入侵", "按 6 开始。点「看舰队」近看海面，按 G 跟拍六波编队"],
         ["海岸守军", "按 B 开关反击，点「看阵地」近看守军，按 V 返回全景"],
         ["黑洞", "按 3 后点击场景，物体会被拉脱、吞没"],
         ["桥区", "从地点菜单前往海湾大桥或海滨立交"],
-        ["敌军炮击", "按 7 启动，先闻炮声，沿隐藏弧线抵达城区"],
-        ["跟拍飞机 / 返回", "G（敌军入侵期间）"],
+        ["敌军炮击", "按 7 启动，先闻炮声，可看到移动的短尾迹"],
+        ["蜂群 / 旋翼", "8 无人机分批俯冲，9 双旋翼机掠海"],
+        ["两栖登陆", "0 看气垫艇靠岸，装甲车沿海岸推进"],
+        ["跟拍 / 返回", "G 或再次点正在进行的行动。移动时退出跟拍"],
         ["事件全景 / 结束全部", "V / X"],
-        ["同时进行", "按 6 和 7 可叠加，点各行 × 分别结束"],
+        ["同时进行", "6、7、8、9、0 可同时进行。点对应 × 单独结束"],
         ["推近 / 拉远", "滚轮（策略模式）"],
         ["切换视角模式", "F"],
         ["静音 / 暂停 / 重建", "M / P / R"],
@@ -392,6 +405,7 @@ export function ui() {
     .map((a, i) => "<button>" + icon(a[1]) + a[0] + "</button>")
     .join("");
   $$("#locationList button").forEach((a, i) => (a.onclick = () => locate(i)));
+  setupOperations(stopEvent);
   $("#protect").onclick = changeDefense;
   $("#watchFleet").onclick = () => {
     if (!S.invasion) return;
@@ -553,7 +567,17 @@ function drawMap(el, x, z, k) {
       ctx.stroke();
     }
   }
-  for (const event of [S.invasion, S.barrage])
+  for (const ev of S.operations) {
+    ctx.fillStyle = ev.air ? "#ffe9b8" : "#ffab72";
+    for (const { mesh } of [...ev.units, ...ev.convoy]) {
+      if (!mesh.visible) continue;
+      const p = mesh.position;
+      ctx.beginPath();
+      ctx.arc(p.x, p.z, (ev.kind === "swarm" ? 1.65 : 2.75) / k, 0, 2 * PI);
+      ctx.fill();
+    }
+  }
+  for (const event of [S.invasion, S.barrage, ...S.operations])
     if (event)
       for (const { p, time, small } of event.recent) {
         const a = (event.time - time) / 1.52;
@@ -601,20 +625,31 @@ function invasionUI() {
     ev = S.invasion || barrage,
     bar = $("#raid"),
     marker = $("#raidMark");
-  $("#hud").classList.toggle("following", !!S.invasion?.follow?.active);
-  bar.hidden = !ev;
+  $("#hud").classList.toggle(
+    "following",
+    !!(S.invasion?.follow?.active || S.rider),
+  );
+  const legacy = !!ev && !(barrage && !barrage.landed);
+  $("#legacyRaid").hidden = !legacy;
+  bar.hidden = !legacy && !S.operations.length;
+  operationsHUD(legacy);
   marker.hidden = true;
-  const hint = isBarrage()
-    ? S.barrage
-      ? "炮击中"
-      : "敌军炮击"
-    : isInvasion()
-      ? S.invasion
-        ? "标记城区"
-        : "敌军入侵"
-      : S.mode
-        ? "发射"
-        : "释放";
+  const op = operationAt();
+  const hint = op
+    ? running(op.kind)
+      ? "切换跟拍"
+      : op.name
+    : isBarrage()
+      ? S.barrage
+        ? "炮击中"
+        : "敌军炮击"
+      : isInvasion()
+        ? S.invasion
+          ? "标记城区"
+          : "敌军入侵"
+        : S.mode
+          ? "发射"
+          : "释放";
   if ($("#fireHint").textContent !== hint) $("#fireHint").textContent = hint;
   const card = $(".card.invade");
   if (card) card.classList.toggle("running", !!S.invasion);
@@ -640,11 +675,7 @@ function invasionUI() {
       $("#shellClock").textContent = secs;
     $("#shellView").hidden = !!S.mode;
   }
-  if (barrage && !barrage.landed) {
-    bar.hidden = true;
-    return;
-  }
-  if (!ev) return;
+  if (!legacy) return;
   $("#raidView").hidden = !!S.mode;
   $("#homeTeam").hidden = !!barrage;
   if (!barrage) {
@@ -784,6 +815,7 @@ export function uiFrame() {
   if (
     S.barrage?.landed ||
     S.invasion?.recent.length ||
+    S.operations.length ||
     oldPulses ||
     oldYaw !== S.yaw ||
     oldX !== S.cam.x ||
@@ -792,7 +824,9 @@ export function uiFrame() {
     S.invasion ||
     oldDamage !== S.damage
   ) {
-    const overview = Boolean(S.barrage?.landed || S.invasion?.next);
+    const overview = Boolean(
+      S.barrage?.landed || S.invasion?.next || S.operations.length,
+    );
     if (overview) drawMap($("#radar"), -124, -274, 0.354);
     else drawMap($("#radar"), S.cam.x, S.cam.z, 1.16);
     oldPulses = overview;

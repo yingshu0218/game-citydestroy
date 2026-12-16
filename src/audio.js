@@ -206,6 +206,7 @@ function play(type, pos, volume = 1, moving = false, owner = null) {
     S.barrage &&
     !S.barrage.landed &&
     !S.invasion &&
+    !S.operations.length &&
     !type.startsWith("distant") &&
     !owner &&
     background.has(type)
@@ -269,7 +270,10 @@ function play(type, pos, volume = 1, moving = false, owner = null) {
     if (
       !buffer ||
       generation !== stamp ||
-      (event && event !== S.invasion && event !== S.barrage) ||
+      (event &&
+        event !== S.invasion &&
+        event !== S.barrage &&
+        !S.operations.includes(event)) ||
       !S.sound ||
       S.paused ||
       document.hidden ||
@@ -446,10 +450,8 @@ export function audio() {
       tracking.delete(source);
       eventVoices.delete(source);
     }
-    if (ev.kind === "invasion") {
-      closeSweeps();
-      stage.shutdown();
-    }
+    stage.shutdown(ev);
+    if (ev.kind === "invasion") closeSweeps();
     for (const name of highPriority)
       if (name.startsWith("distant") === (ev.kind === "barrage"))
         last.delete(name);
@@ -477,7 +479,8 @@ export function audioFrame() {
   if (on) {
     drainContacts();
     updateSweeps(t);
-    const quiet = S.barrage && !S.barrage.landed && !S.invasion;
+    const quiet =
+      S.barrage && !S.barrage.landed && !S.invasion && !S.operations.length;
     const room = world.frame(t, quiet);
     stage.frame(t, room);
   } else stage.shutdown();

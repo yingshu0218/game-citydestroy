@@ -773,14 +773,14 @@ export function beginInvasion(point) {
   ev.slots = schedule(ev.planes);
   S.playSound?.("rolling", ev.fleet[0].mesh.position, 0.48);
   S.shadows = true;
-  if (!S.barrage) frameInvasion();
+  if (!S.barrage && !S.operations.length) frameInvasion();
   return true;
 }
 export function endInvasion() {
   const ev = S.invasion;
   if (!ev) return;
-  leaveFlight(true);
-  restTowers();
+  if (ev.follow) leaveFlight(true);
+  restTowers(ev);
   ev.root.removeFromParent();
   const materials = new Set(),
     geometries = new Set();

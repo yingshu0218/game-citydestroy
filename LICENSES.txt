@@ -359,3 +359,11 @@ and clack. See the original recording credits and license links above
 under Flyover sound design (2.7) and 100 CC0 SFX by rubberduck.
 Edits include chopping, resampling, filtering, layering, volume shaping,
 short echoes and MP3 encoding. No artist endorsement is implied.
+
+Vehicle sound design (2.14)
+wingHum, twinRotor and diesel are new loops edited from the game's
+turbine, airRush, rumble, tyreA, buffet and clack mixes. See the
+recording credits and license links above for the original artists.
+Edits include crossfading overlapping takes, layering, filtering,
+resampling, timing and gain changes, and MP3 encoding. The game adds
+spatial panning, distance filtering and reflections during playback.

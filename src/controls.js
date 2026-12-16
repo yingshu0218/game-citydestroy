@@ -1,3 +1,5 @@
+import { currentOp } from "./operations.js";
+import { followOperation, frameOperation } from "./operationView.js";
 import { enterSurge, surgeKey } from "./surgeDesk.js";
 import { toggleSlow } from "./observation.js";
 import { roadDepth } from "./climate.js";
@@ -205,12 +207,14 @@ export function controls() {
     }
     keys.add(e.code);
     if (e.repeat) return;
-    if (/^Digit[1-7]$/.test(e.code)) choose(Number(e.code[5]) - 1, true);
-    if (e.code === "KeyG") followFlight();
+    if (/^Digit[0-9]$/.test(e.code)) choose((Number(e.code[5]) + 9) % 10, true);
+    if (e.code === "KeyG")
+      currentOp() ? followOperation(currentOp()) : followFlight();
     if (e.code === "KeyB") changeDefense();
     if (e.code === "KeyX") stopEvent();
     if (e.code === "KeyV") {
-      if (S.barrage && (!S.invasion || (!S.mode && S.selected[0] === 6)))
+      if (currentOp()) frameOperation(currentOp());
+      else if (S.barrage && (!S.invasion || (!S.mode && S.selected[0] === 6)))
         overviewBarrage();
       else if (S.invasion) frameInvasion();
     }

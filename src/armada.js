@@ -7,7 +7,7 @@ const iron = 0x303d50,
   edge = 0xb9c2c7,
   ink = 0x131e2c,
   red = 0xed482a;
-function loft(g, sections, palette) {
+export function loft(g, sections, palette) {
   for (let i = 1; i < sections.length; i++) {
     const a = sections[i - 1],
       b = sections[i];

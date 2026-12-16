@@ -1936,3 +1936,219 @@ body:has(#tideDesk:not([hidden])) #world:active {
     transition: none !important;
   }
 }
+
+/* The three independent operations sit just above the existing seven cards. */
+#operations {
+  position: absolute;
+  bottom: calc(100% + clamp(6px, 0.65vw, 13px));
+  left: 50%;
+  transform: translateX(-50%);
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  width: min(100%, max(35em, 82%));
+  padding: 3px;
+  gap: 3px;
+  font-size: clamp(12px, 1.01vw, 18px);
+  background: linear-gradient(175deg, #223348f2, #0d1521ec);
+  border-color: #cee3ff57;
+  box-shadow: 0 3px 12px #0004;
+  border-radius: 10px;
+}
+.opSlot {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  position: relative;
+  border-radius: 6px;
+  box-shadow: inset 0 0 0 1px #fff1;
+  background: #d2eaff08;
+}
+.opSlot .opLaunch {
+  flex: 1;
+  gap: 0.55em;
+  line-height: 1.1;
+  height: clamp(35px, 2.69vw, 53px);
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+.opSlot svg {
+  width: 2.34em;
+  height: 1.44em;
+  stroke: none;
+  fill: #ffbe79;
+  filter: drop-shadow(0 1px 3px #0008);
+}
+.opSlot kbd {
+  color: #cdd7e1;
+  font:
+    600 0.87em ui-monospace,
+    monospace;
+  width: 1.62em;
+  height: 1.67em;
+  min-width: 0;
+  border: 1px solid #9db2c160;
+  background: #0409165c;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 4px;
+}
+.opSlot .opLaunch[aria-pressed="true"],
+.opSlot .opLaunch:hover {
+  background: #ffd1871c;
+  color: #ffcd72;
+  border-radius: 6px;
+}
+.opSlot.live {
+  background: linear-gradient(90deg, #a44c2940, #c15e3026);
+  box-shadow: inset 0 0 0 1px #ffad6659;
+}
+.opSlot.live::after {
+  position: absolute;
+  content: "";
+  bottom: 0;
+  left: 1%;
+  height: 2px;
+  width: min(var(--time, 0%), 98%);
+  border-radius: 2px;
+  background: #ffa25f;
+  box-shadow: 0 0 6px #ff884957;
+}
+.opSlot.live kbd {
+  display: none;
+}
+.opCancel {
+  font:
+    400 1.54em Arial,
+    sans-serif;
+  width: 1.47em;
+  color: #fbd4ba;
+  border-radius: 5px;
+}
+.opCancel:hover,
+#raid #opEnd:hover {
+  background: #ee63382e;
+  color: #ffac8f;
+}
+#opBar.extra {
+  border-top: 1px solid #ffd8b93b;
+  margin-top: 0.32em;
+  padding-top: 0.25em;
+}
+#opClock {
+  font:
+    600 1em ui-monospace,
+    monospace;
+  min-width: 3em;
+  margin-left: auto;
+  text-align: right;
+  color: #ffe2b7;
+  margin-right: 0.33em;
+}
+#raid #opChase,
+#raid #opGuard {
+  width: auto;
+  padding: 0 0.64em;
+  border: 1px solid #f0f4ff2e;
+  white-space: nowrap;
+}
+#raid #opChase[aria-pressed="true"] {
+  color: #ffcf7e;
+  background: #ffb3371f;
+}
+#raid #opGuard {
+  color: #acb9c3;
+  height: 2.15em;
+}
+#raid #opGuard[aria-pressed="true"] {
+  color: #91ede8;
+  background: #55e4e61a;
+}
+.opSummary {
+  display: flex;
+  align-items: center;
+  gap: 1em;
+  color: #d4dfeb;
+  font-size: 0.95em;
+  margin-top: 0.22em;
+}
+#opCount {
+  margin-left: auto;
+  margin-right: 0.5em;
+  font-variant-numeric: tabular-nums;
+}
+#hud.following:not(.onFoot) #feed {
+  bottom: calc(var(--card) * 1.28 + 5.5em);
+}
+@media (max-width: 760px), (max-height: 520px) {
+  #operations {
+    font-size: 11px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .opSlot .opLaunch {
+    gap: 0.32em;
+    height: 31px;
+  }
+  .opSlot kbd {
+    display: none;
+  }
+  .opSlot svg {
+    width: 2.04em;
+  }
+}
+@media (max-width: 550px) {
+  #hud:not(.onFoot) #map,
+  #hud:not(.onFoot) #hints {
+    bottom: calc(
+      min(12.55vw, 13vh) * 1.11 + 56px + max(11px, env(safe-area-inset-bottom))
+    );
+  }
+  #hud:not(.onFoot) #stick {
+    bottom: calc(27vw + min(12.55vw, 13vh) * 1.11 + 68px);
+  }
+  .opSlot .opLaunch {
+    height: 35px;
+  }
+  .opCancel {
+    width: 1.55em;
+  }
+  #operations {
+    font-size: clamp(10px, 2.9vw, 13px);
+  }
+}
+@media (max-width: 371px) {
+  .opSlot.live svg {
+    display: none;
+  }
+  #raid #opChase {
+    padding: 0 0.33em;
+  }
+}
+@media (max-height: 490px) {
+  #raid .opSummary {
+    margin: 0;
+    font-size: 10px;
+  }
+  #raid #opBar button {
+    height: 23px;
+  }
+  #raid #opBar.extra {
+    margin: 0.19em 0 0;
+    padding: 0.11em 0 0;
+  }
+  #operations {
+    bottom: calc(100% + 4px);
+  }
+  .opSlot .opLaunch {
+    height: 26px;
+  }
+}
+@media (max-height: 390px) {
+  #opBar.extra .opSummary {
+    display: none;
+  }
+  #raid:has(#opBar.extra) #homeTeam {
+    display: none;
+  }
+}

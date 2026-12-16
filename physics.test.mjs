@@ -2187,3 +2187,264 @@ test("海堤全景在宽屏、竖屏和横屏中按从左到右的顺序显示�
     }
   }
 });
+
+import {
+  operations,
+  beginOperation,
+  operationFrame,
+  running,
+  currentOp,
+} from "./src/operations.js";
+import { followOperation, frameOperation } from "./src/operationView.js";
+import { leaveFlight } from "./src/airshow.js";
+import { landingFrame } from "./src/landing.js";
+
+test("增援行动可以和原有两场事件并行，切换视角、暂停、单独中止与清空相互独立", () => {
+  const base = invasionScene();
+  const old = S.fly;
+  S.fly = (p, yaw, pitch) => {
+    leaveFlight();
+    S.cam.copy(p);
+    S.yaw = yaw;
+    S.pitch = pitch;
+  };
+  try {
+    assert.deepEqual(
+      tools[0].slice(7),
+      operations.map((item) => item.name),
+    );
+    assert(beginBarrage());
+    assert(beginInvasion());
+    const fleet = S.invasion,
+      sea = S.barrage;
+    for (const [index, spec] of operations.entries()) {
+      S.selected[0] = index + 7;
+      assert.equal(cooldownSlot(), -1);
+      assert(startEvent());
+      assert.equal(currentOp().kind, spec.kind);
+    }
+    assert(!S.rider);
+    const [swarm, rotor, landing] = S.operations;
+    assert.equal(swarm.units.length, 36);
+    assert.equal(rotor.units.length, 9);
+    assert.equal(landing.units.length, 3);
+    assert.equal(landing.convoy.length, 6);
+    assert(!startEvent());
+    assert(S.rider.ev === landing && !S.invasion.follow);
+    for (let i = 0; i < 20; i++) {
+      S.time += S.dt;
+      fxFrame();
+    }
+    assert(!S.damage && !S.actors.length && !S.rests.length);
+    assert(
+      S.operations.every(
+        (ev) =>
+          ev.time === sea.time &&
+          ev.time === fleet.time &&
+          ev.root.parent === S.scene,
+      ),
+    );
+    const before = rotor.time,
+      spin = rotor.units[0].mesh.blades[0].rotation.y;
+    S.paused = true;
+    operationFrame();
+    assert(
+      !beginOperation("rotor") &&
+        rotor.time === before &&
+        rotor.units[0].mesh.blades[0].rotation.y === spin,
+    );
+    S.paused = false;
+    S.mode = 1;
+    assert(!beginOperation("swarm"));
+    fxFrame();
+    assert(rotor.time > before);
+    S.mode = 0;
+    stopEvent("rotor");
+    assert(
+      !rotor.root.parent && !running("rotor") && S.operations.length === 2,
+    );
+    assert(
+      S.rider.ev === landing &&
+        S.invasion === fleet &&
+        S.barrage === sea &&
+        swarm.root.parent,
+    );
+    stopEvent("invasion");
+    assert(S.rider?.ev === landing && S.barrage === sea && !S.invasion);
+    stopEvent("landing");
+    assert(!S.rider && !landing.root.parent && swarm.root.parent);
+    assert(beginOperation("rotor"));
+    resetFX();
+    assert(
+      !S.operations.length &&
+        !S.invasion &&
+        !S.barrage &&
+        !S.wardens.some((w) => w.pose),
+    );
+    assert.equal(S.scene.children.length, base);
+  } finally {
+    S.paused = false;
+    S.mode = 0;
+    resetFX();
+    resetPhysics();
+    S.fly = old;
+  }
+});
+
+test("增援行动横竖屏跟拍可见，关停守军后没有拦截，气垫艇随水面起伏且装甲车沿坡道并入车道", () => {
+  invasionScene();
+  const old = S.fly;
+  S.fly = (p, yaw, pitch) => {
+    leaveFlight();
+    S.cam.copy(p);
+    S.yaw = yaw;
+    S.pitch = pitch;
+  };
+  try {
+    for (const op of operations) {
+      const before = S.cam.clone();
+      assert(beginOperation(op.kind));
+      const ev = running(op.kind);
+      assert(S.rider.ev === ev);
+      if (op.kind === "swarm") changeDefense();
+      for (const aspect of [0.44, 0.75, 1.66, 2.34]) {
+        const camera = new T.PerspectiveCamera(
+          52 + Math.min(24, Math.max(0, (1.1 - aspect) * 36)),
+          aspect,
+          0.28,
+          3800,
+        );
+        S.camera.aspect = aspect;
+        S.rider.frame();
+        camera.position.copy(S.cam);
+        camera.rotation.set(S.pitch, -S.yaw, 0, "YXZ");
+        camera.updateMatrixWorld();
+        const middle = ev.units[0].mesh.position.clone().project(camera);
+        assert(
+          middle.z < 1 &&
+            middle.z > 0 &&
+            Math.abs(middle.x) < 0.86 &&
+            Math.abs(middle.y) < 0.86,
+        );
+      }
+      followOperation(ev);
+      assert(before.distanceTo(S.cam) < 0.001 && !S.rider);
+      frameOperation(ev);
+      if (ev.air) {
+        for (let j = 0; j < 53; j++) {
+          S.dt = 0.1;
+          S.time += S.dt;
+          operationFrame();
+        }
+        assert(!ev.blocked && !ev.airPasses && !ev.streaks.length);
+      } else {
+        const boat = ev.units[0].mesh;
+        const angle = boat.door.rotation.z;
+        // A vehicle parked in the exit lane would make the second carrier
+        // queue on the sidewalk. Advance the traffic with the ferry.
+        const passing = S.traffic.find((c) => c.x > 9);
+        passing.z = ev.units[0].z - 10;
+        let closest = Infinity;
+        for (let j = 0; j < 337; j++) {
+          S.dt = 0.05;
+          S.time += S.dt;
+          ev.time += S.dt;
+          landingFrame(ev, () => {});
+          living();
+          if (ev.time < 4.8)
+            assert(
+              Math.abs(
+                boat.position.y -
+                  waterHeight(boat.position.x, boat.position.z) -
+                  0.25,
+              ) < 0.13,
+            );
+          if (j === 150) assert(boat.door.rotation.z > angle + 1.35);
+          for (const car of ev.convoy) {
+            if (car.seat === 1 && car.mesh.visible)
+              closest = Math.min(
+                closest,
+                car.pos.distanceTo(ev.convoy[car.ship.index * 2].pos),
+              );
+            if (car.distance > 39)
+              assert(Math.abs(car.pos.x - road(car.pos.z) - car.lane) < 0.05);
+          }
+        }
+        assert(closest > 8.5);
+        assert(
+          ev.convoy.every((c) => c.unloaded && c.onRoad && c.pos.y < 0.18),
+        );
+      }
+      resetFX();
+      resetPhysics();
+      if (op.kind === "swarm") S.defenseEnabled = false;
+    }
+  } finally {
+    S.fly = old;
+    resetFX();
+    resetPhysics();
+  }
+});
+
+test("增援行动三种模式完整共演，守军反击产生可见反馈，只有场景接触改变建筑，结束后无残留", () => {
+  const base = invasionScene();
+  S.dt = 0.1;
+  for (const op of operations) assert(beginOperation(op.kind));
+  const [swarm, rotor, landing] = S.operations;
+  const signals = new Set();
+  const prior = S.playSound;
+  S.playSound = (name, p, v, m, owner) => {
+    if (owner) signals.add(owner.kind + "/" + name);
+  };
+  let sawTraffic = false;
+  try {
+    for (let j = 0; j < 301 && S.operations.length; j++) {
+      S.time += S.dt;
+      fxFrame();
+      living();
+      physicsFrame();
+      if (!swarm.landed && !rotor.landed && !landing.landed)
+        assert.equal(S.damage, 0);
+      if (S.roadObstacles.some((o) => landing.convoy.includes(o)))
+        sawTraffic = true;
+    }
+    assert(
+      sawTraffic && !S.roadObstacles.some((o) => landing.convoy.includes(o)),
+    );
+    assert(S.damage > 0 && S.houses.some((b) => b.loss > 0));
+    assert.deepEqual(
+      [
+        swarm.landed,
+        swarm.blocked,
+        rotor.landed,
+        rotor.blocked,
+        landing.landed,
+      ],
+      [24, 12, 27, 9, 24],
+    );
+    assert(
+      landing.used.size === 24 &&
+        swarm.map.used.size === 36 &&
+        rotor.map.used.size === 27,
+    );
+    assert.equal(swarm.wave, 2);
+    assert.equal(rotor.wave, 2);
+    assert(swarm.airPops && rotor.airPops);
+    assert(
+      signals.has("swarm/salvo") &&
+        signals.has("rotor/salvo") &&
+        signals.has("landing/steel"),
+    );
+    assert.equal(S.operations.length, 0);
+    for (const ev of [swarm, rotor, landing]) {
+      assert(!ev.root.parent && !ev.accents.length);
+      assert(!U.embers.value.some((l) => l.owner === ev));
+    }
+    assert(!S.wardens.some((w) => w.pose));
+  } finally {
+    S.playSound = prior;
+    resetFX();
+    resetPhysics();
+  }
+  assert.equal(S.scene.children.length, base);
+});

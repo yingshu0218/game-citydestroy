@@ -21,6 +21,7 @@ import {
   pick,
   PI,
   road,
+  beachGaps,
   reef,
   coast,
 } from "./core.js";
@@ -617,8 +618,20 @@ function streets() {
     }
     if (z % 4 === 0 && z > -510) {
       tree(x + 0.1, z, pick([3, 3, 2]), rand(1.05, 1.85), 0.16);
-      tree(x + 14.3, z + 2, 3, rand(1.22, 2.1), 0.16);
-      if (!guardSites.some((q) => Math.abs(q - z + 2) < 15)) {
+      const opening = beachGaps.some((center) => Math.abs(center - z - 2) < 6);
+      // Leave a clear connection to the shore. Preserve the seed sequence.
+      const shrubZ = z + 2 + (opening ? 12 : 0);
+      tree(
+        road(shrubZ - 2) + (opening ? 16.57 : 14.3),
+        shrubZ,
+        3,
+        rand(1.22, 2.1),
+        0.16,
+      );
+      if (
+        !beachGaps.some((center) => Math.abs(center - z + 2) < 8) &&
+        !guardSites.some((q) => Math.abs(q - z + 2) < 15)
+      ) {
         rails.box(x + 20.4, 0.84, z, 0.2, 1.48, 0.2, 0x696768);
         for (const y of [0.51, 1.4])
           rails.line([x + 20.4, y, z], [x1 + 20.4, y, z1], 0.086, 0x66636a);
@@ -1153,6 +1166,9 @@ export function living() {
         pos: V(p.x + Math.sin(p.fall) * 5, 0, p.z + Math.cos(p.fall) * 5),
         size: V(4, 1, 3),
       });
+  const column = S.operations.find((ev) => ev.kind === "landing");
+  if (column)
+    for (const car of column.convoy) if (car.onRoad) obstacles.push(car);
   S.roadObstacles = obstacles;
   for (let i = 0; i < cars.length; i++) {
     const c = cars[i];
@@ -1181,13 +1197,32 @@ export function living() {
         (c.z - other.z) * c.s > 0 &&
         (c.z - other.z) * c.s < 6.45 + flood * 2.7,
     );
+    // Let ordinary traffic clear a landing ramp before the convoy merges.
+    // Compare lane offsets, as the boulevard curves around the whole bay.
+    let clearance = Infinity;
+    if (column && c.x > 9) {
+      for (const car of column.convoy) {
+        const age = column.time - car.ship.start;
+        if (car.seat === 1 && age > 4.3 && car.distance < 44) {
+          const before = c.z - car.ship.z - 10;
+          if (before >= 0) clearance = Math.min(clearance, before);
+        }
+        if (car.onRoad && c.z > car.pos.z)
+          clearance = Math.min(clearance, c.z - car.pos.z - 8);
+      }
+    }
     c.brake = clamp(
-      (c.brake ?? 1) + dt * (blocked || waiting ? -2.8 : 1.04),
+      (c.brake ?? 1) + dt * (blocked || waiting || clearance < 4 ? -2.8 : 1.04),
       0,
       1,
     );
-    c.braking = waiting || blocked;
+    c.braking = waiting || blocked || clearance < 4;
     c.actualSpeed = c.v * (1 - S.rain * 0.31) * (1 - 0.59 * flood) * c.brake;
+    if (Number.isFinite(clearance))
+      c.actualSpeed = Math.min(
+        c.actualSpeed,
+        Math.max(0, clearance) / Math.max(0.0001, dt),
+      );
     c.z -= dt * c.actualSpeed * c.s;
     if (c.z > 329) c.z = -650;
     if (c.z < -650) c.z = 329;

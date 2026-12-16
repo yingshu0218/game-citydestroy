@@ -193,6 +193,12 @@ export function flightPose(plane, k) {
 // A spectator camera, never part of the aircraft animation. Manual input
 // releases it immediately. Exiting with G returns to the saved viewpoint.
 export function leaveFlight(restore = false) {
+  if (S.rider) {
+    const home = S.rider;
+    S.rider = null;
+    if (restore) S.fly?.(home.pos, home.yaw, home.pitch, true);
+    return;
+  }
   const ev = S.invasion,
     home = ev?.follow;
   if (!home) return;
@@ -204,10 +210,12 @@ export function followFlight() {
   if (!ev || S.mode || S.paused) return;
   if (ev.follow) return leaveFlight(true);
   if (ev.time >= followEnd) return;
+  leaveFlight();
   S.release();
   ev.follow = { pos: S.cam.clone(), yaw: S.yaw, pitch: S.pitch, active: false };
 }
 export function spectatorFrame() {
+  if (S.rider && !S.mode) return S.rider.frame();
   const ev = S.invasion,
     home = ev?.follow;
   if (!home || S.mode) return;

@@ -22,8 +22,24 @@ import { cloud, strike, attract, whirlwind } from "./physics.js";
 import { beginInvasion, endInvasion, invasionFrame } from "./invasion.js";
 import { beginBarrage, endBarrage, barrageFrame } from "./barrage.js";
 import { oceanRing, waterHeight } from "./weather.js";
+import {
+  operations,
+  beginOperation,
+  endOperation,
+  operationFrame,
+  operationAt,
+} from "./operations.js";
 export const tools = [
-  ["陨石", "光束", "黑洞", "闪电", "龙卷风", "敌军入侵", "敌军炮击"],
+  [
+    "陨石",
+    "光束",
+    "黑洞",
+    "闪电",
+    "龙卷风",
+    "敌军入侵",
+    "敌军炮击",
+    ...operations.map((e) => e.name),
+  ],
   ["火箭筒", "坦克", "火箭炮"],
 ];
 export const times = [1.28, 1.55, holeTime + 0.18, 1.24, 4.2, 0.51, 0.89, 1.44];
@@ -35,18 +51,21 @@ export function isBarrage(index = S.selected[S.mode]) {
   return !S.mode && index === 6;
 }
 export function isEvent(index = S.selected[S.mode]) {
-  return isInvasion(index) || isBarrage(index);
+  return isInvasion(index) || isBarrage(index) || !!operationAt(index);
 }
 export function startEvent(point) {
   if (S.paused || S.mode) return;
   if (isInvasion()) return beginInvasion(point);
   if (isBarrage()) return beginBarrage();
+  if (operationAt()) return beginOperation(operationAt().kind);
 }
 // The event rows each own one cancellation. The explicit X shortcut and
-// city reset still stop both timelines.
+// city reset stop all timelines.
 export function stopEvent(only) {
-  if (only !== "invasion") endBarrage();
-  if (only !== "barrage") endInvasion();
+  if (!only || only === "barrage") endBarrage();
+  if (!only || only === "invasion") endInvasion();
+  for (const ev of [...S.operations])
+    if (!only || ev.kind === only) endOperation(ev);
 }
 export function cooldownSlot(index = S.selected[S.mode]) {
   return isEvent(index) ? -1 : S.mode * 5 + index;
@@ -480,6 +499,7 @@ export function resetFX() {
 export function fxFrame() {
   invasionFrame();
   barrageFrame();
+  operationFrame();
   const dt = S.dt;
   for (let i = effects.length - 1; i >= 0; i--) {
     const f = effects[i];

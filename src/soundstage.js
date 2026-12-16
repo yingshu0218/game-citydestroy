@@ -145,17 +145,19 @@ export function soundstage(ctx, out, clips) {
       item.source.stop(t + 0.36);
     }
   }
-  function shutdown() {
-    for (const id of engines.keys()) stopEngine(id);
+  function shutdown(owner) {
+    for (const [id, item] of engines)
+      if (!owner || item.ev === owner) stopEngine(id);
   }
-  function startEngine(heavy, ev) {
+  function startEngine(id, ev, clip = "turbine") {
+    const heavy = id === true;
     const item = { ev };
-    engines.set(heavy, item);
-    clips.turbine.then((buf) => {
+    engines.set(id, item);
+    clips[clip].then((buf) => {
       if (
         !buf ||
-        engines.get(heavy) !== item ||
-        S.invasion !== ev ||
+        engines.get(id) !== item ||
+        (S.invasion !== ev && !S.operations.includes(ev)) ||
         S.paused ||
         !S.sound ||
         document.hidden
@@ -167,7 +169,8 @@ export function soundstage(ctx, out, clips) {
       const p = ctx.createStereoPanner?.();
       source.buffer = buf;
       source.loop = true;
-      source.playbackRate.value = heavy ? 0.774 : 1.142;
+      source.playbackRate.value =
+        clip === "turbine" ? (heavy ? 0.774 : 1.142) : 1;
       gain.gain.value = 0;
       filter.type = "lowpass";
       filter.frequency.value = 1050;
@@ -193,6 +196,61 @@ export function soundstage(ctx, out, clips) {
     });
     return item;
   }
+  // One moving layer per event keeps a large formation from stacking dozens
+  // of identical recordings. Pan and distance are mixed from visible models.
+  function formationAudio(ev, right, t) {
+    const id = ev.kind;
+    const quiet = id === "swarm";
+    const ground = id === "landing";
+    let total = 0,
+      pan = 0,
+      near = 0,
+      motion = 0;
+    for (const unit of [...ev.units, ...ev.convoy]) {
+      if (!unit.mesh.visible) continue;
+      const delta = unit.mesh.position.clone().sub(S.cam),
+        d = delta.length();
+      const level = 1 / Math.hypot(1, d / (quiet ? 111 : 152));
+      const strength =
+        level * level * (ground && !unit.onRoad && ev.time > 10 ? 0.32 : 1);
+      pan += strength * delta.normalize().dot(right);
+      motion +=
+        strength *
+        clamp(((unit.lastD ?? d) - d) / Math.max(S.dt, 0.001) / 146, -1, 1);
+      total += strength;
+      near = Math.max(near, level);
+      unit.lastD = d;
+    }
+    if (!total) return stopEngine(id);
+    const item =
+      engines.get(id) ||
+      startEngine(id, ev, quiet ? "wingHum" : ground ? "diesel" : "twinRotor");
+    if (!item.source) return;
+    const weight = clamp(pan / total, -0.9, 0.9);
+    const speed = ground
+      ? ev.time < 6.6
+        ? 0.94
+        : ev.time < 9
+          ? 0.76
+          : 1.12
+      : 1;
+    const mix =
+      (quiet ? 0.46 : ground ? 0.54 : 0.66) *
+      Math.min(1, Math.sqrt(total)) *
+      ev.paint.opacity;
+    item.gain.gain.setTargetAtTime(mix, t, 0.115);
+    item.p?.pan.setTargetAtTime(weight, t, 0.09);
+    item.filter.frequency.setTargetAtTime(
+      450 + near * near * (quiet ? 9500 : 5750),
+      t,
+      0.145,
+    );
+    item.source.playbackRate.setTargetAtTime(
+      speed * (1 + (0.13 * motion) / total),
+      t,
+      0.134,
+    );
+  }
   // Two continuous perspectives cover an entire pass. Mix motor noise
   // smoothly across cuts, especially when following a different aircraft.
   function frame(t, room = { left: 0, right: 0, density: 0 }) {
@@ -208,12 +266,14 @@ export function soundstage(ctx, out, clips) {
     tail.gain.setTargetAtTime(0.68 + room.density * 0.75, t, 0.205);
     bed.gain.setTargetAtTime(gain, t, gain < 1 ? 0.028 : 0.22);
     shade.frequency.setTargetAtTime(4700 - 1480 * S.rain, t, 0.22);
+    const right = V(1, 0, 0).applyQuaternion(S.camera.quaternion);
+    for (const op of S.operations) formationAudio(op, right, t);
     const ev = S.invasion;
     if (!ev || ev.time < ev.planes[0].start) {
-      shutdown();
+      stopEngine(false);
+      stopEngine(true);
       return;
     }
-    const right = V(1, 0, 0).applyQuaternion(S.camera.quaternion);
     for (const heavy of [true, false]) {
       let weight = 0,
         pan = 0,

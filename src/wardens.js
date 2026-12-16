@@ -42,8 +42,9 @@ export function setupWardens() {
   };
 }
 const restAngle = 0.21;
-export function restTowers() {
+export function restTowers(owner) {
   for (const w of S.wardens) {
+    if (owner && w.pose?.owner !== owner) continue;
     w.pose = null;
     w.rig.pivot.rotation.y = w.rig.spin.rotation.x = 0;
     w.rig.tilt.rotation.z = restAngle;
@@ -56,7 +57,8 @@ export function resetWardens() {
   for (const w of S.wardens) w.group.visible = true;
 }
 export function changeDefense() {
-  if (S.invasion) S.defenseEnabled = !S.defenseEnabled;
+  if (S.invasion || S.operations.some((ev) => ev.air))
+    S.defenseEnabled = !S.defenseEnabled;
 }
 
 // Streaks are independent animation clips with their own immutable line
@@ -70,13 +72,14 @@ const amber = [1, 0.51, 0.18],
   hot = [1, 0.93, 0.69];
 // Turn between the animation's painted keyframes. Every cutaway has a
 // fixed scene position, shared by the visible pose and the flash.
-function poseAt(w, paint, time) {
+function poseAt(w, paint, time, owner) {
   if (w.pose?.paint === paint) return;
   const { pivot, tilt } = w.rig;
   const local = w.group.worldToLocal(paint.clone()).sub(pivot.position);
   local.y -= tilt.position.y;
   const yaw = -Math.atan2(local.z, local.x);
   w.pose = {
+    owner,
     paint,
     time,
     from: pivot.rotation.y,
@@ -100,7 +103,7 @@ function animatePose(w, t) {
   if (k < 1 && w.pulse.distanceToSquared(S.cam) < 160 * 160) S.shadows = true;
 }
 function volley(ev, w, paint, id, flash, air = false) {
-  poseAt(w, paint, ev.time);
+  poseAt(w, paint, ev.time, ev);
   const time = Math.max(w.pose.time + 0.16, ev.time);
   // Only one visible burst per tower. An earlier burst's airborne strokes
   // live on their own timeline even after the next keyframe starts.
@@ -200,7 +203,7 @@ export function guardCue(ev, obj, k, finish, now, flash, life) {
     }
     obj.reply = { mark: finish.clone(), index: 0 };
     ev.replies++;
-    poseAt(w, obj.reply.mark, ev.time);
+    poseAt(w, obj.reply.mark, ev.time, ev);
     plume(ev, w, finish, id, flash, life * (1 - k));
     if (air) ev.firstAirReply ??= now.clone();
     else ev.firstSeaReply ??= now.clone();
@@ -275,7 +278,9 @@ export function playAirScene(ev, plane, k, flash) {
   }
 }
 export function bursts(ev) {
-  if (S.defenseEnabled) for (const w of S.wardens) animatePose(w, ev.time);
+  if (S.defenseEnabled)
+    for (const w of S.wardens)
+      if (w.pose?.owner === ev) animatePose(w, ev.time);
   ev.flares = ev.flares.filter((q) => drawBurst(ev, q));
   for (const q of ev.streaks) {
     const t = (ev.time - q.start) / q.life;
