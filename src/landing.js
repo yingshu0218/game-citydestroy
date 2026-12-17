@@ -1,38 +1,42 @@
-import { S, V, T, PI, mix, clamp, road, beachGaps, coast } from "./core.js";
+import { vehicle, prepareBattle, battleFrame } from "./roadBattle.js";
+import { S, V, T, PI, mix, clamp, road, landingSites, coast } from "./core.js";
 import { oceanRing, waterHeight } from "./weather.js";
 import { cloud } from "./physics.js";
 import { roadDepth } from "./climate.js";
 const smooth = (x) => T.MathUtils.smoothstep(x, 0, 1);
 const dock = 39.5;
 export function prepareLanding(ev, models) {
-  for (const [index, z] of beachGaps.entries()) {
+  for (const [index, choices] of landingSites.entries()) {
+    // Prefer a clear turning lane on later landings. Older hulls remain
+    // exactly where they burned, including on the original ramps.
+    const penalty = (z) =>
+      S.wrecks.reduce((score, w) => {
+        if (w.platform && Math.abs(w.platform.position.z - z) < 16)
+          return score + 100;
+        if (!w.road || w.team === "guard") return score;
+        const dz = z - w.pos.z;
+        return score + (dz >= -6 && dz < 44 ? 46 - dz : 0);
+      }, 0);
+    const z = choices.reduce((a, b) => (penalty(b) < penalty(a) ? b : a));
     const mesh = models.landing(),
       start = 1.45 * index;
     const ship = { mesh, index, z, start, spray: 0 };
     ev.units.push(ship);
     for (const seat of [0, 1]) {
-      const car = models.rover();
-      ev.convoy.push({
-        mesh: car,
-        ship,
-        seat,
-        next: 0,
-        distance: 0,
-        pos: car.position,
-        size: V(4.4, 4.3, 8.6),
-        lane: 10.34,
-        pace: 0,
-        onRoad: false,
-      });
+      ev.convoy.push(vehicle(models, ship, seat, false));
     }
   }
+  prepareBattle(ev, models);
 }
 function navigate(ev, boat) {
   const { mesh, z, start } = boat;
   const t = ev.time - start;
   if (t < 0) return;
   const k = clamp(t / 6.55, 0, 1);
-  const leave = smooth((t - 14.5) / 8);
+  const occupied =
+    boat.pinned ||
+    (t > 12 && ev.convoy.some((c) => c.ship === boat && !c.unloaded));
+  const leave = occupied ? 0 : smooth((t - 14.5) / 8);
   const pad = smooth((k - 0.8) / 0.2) * (1 - smooth(leave * 4));
   const x = road(z) + dock + 365 * (1 - k) ** 1.5 + 389 * leave;
   const y = waterHeight(x, z);
@@ -50,7 +54,8 @@ function navigate(ev, boat) {
     0.18,
   );
   mesh.rotation.set((1 - pad) * roll, 0, (1 - pad) * pitch, "YXZ");
-  const ramp = smooth((t - 6.54) / 0.98) * (1 - smooth((t - 13.05) / 0.96));
+  const ramp =
+    smooth((t - 6.54) / 0.98) * (occupied ? 1 : 1 - smooth((t - 13.05) / 0.96));
   mesh.door.rotation.z = mix(-1.36, 0.204, ramp);
   const wake = mesh.wake;
   wake.position.y = 0.16;
@@ -119,6 +124,15 @@ function move(ev, car, sweep) {
   const { mesh, ship, seat, pos } = car;
   const age = ev.time - ship.start;
   if (age < 0) return;
+  if (car.wreck) {
+    if (car.wreck.local) {
+      ship.mesh.updateMatrixWorld(true);
+      pos.copy(ship.mesh.localToWorld(car.wreck.local.clone()));
+      car.wreck.base = pos.y;
+      pos.y -= 0.134 * smooth(car.wreck.age / 0.63);
+    }
+    return;
+  }
   mesh.visible = true;
   const d = car.distance;
   if (age < 7.56) {
@@ -138,6 +152,18 @@ function move(ev, car, sweep) {
     const front = ev.convoy[ship.index * 2];
     car.distance = Math.min(car.distance, front.distance);
   }
+  if (S.defenseEnabled && ev.guards[ship.index * 2].onRoad) {
+    // Each pair halts in its own street scene, leaving the next landing clear.
+    car.distance = Math.min(car.distance, Math.max(d, seat ? 47 : 52));
+  }
+  // Old wrecks on this ramp can block a vehicle before its centre has
+  // reached the lane. Use the same curving path as the lead vehicle.
+  for (const w of S.wrecks) {
+    if (w.berth !== ship.z) continue;
+    const room = w.progress - 10.2 - 5 + seat * 10;
+    if (room >= d) car.distance = Math.min(car.distance, room);
+  }
+  if (car.distance === d) car.pace = 0;
   pos.copy(path(car, car.distance));
   const dir = path(car, car.distance + 1.9)
     .sub(path(car, car.distance - 1.9))
@@ -157,7 +183,11 @@ function move(ev, car, sweep) {
     car.spray = age + 0.34;
     cloud(pos, 2, 2.2, 0.45, 1.4);
   }
-  if (car.next < 4 && age >= 12.1 + seat * 1.28 + car.next * 2.23) {
+  if (
+    car.unloaded &&
+    car.next < 4 &&
+    age >= 12.1 + seat * 1.28 + car.next * 2.23
+  ) {
     car.next++;
     sweep(ev, car);
   }
@@ -165,4 +195,5 @@ function move(ev, car, sweep) {
 export function landingFrame(ev, sweep) {
   for (const boat of ev.units) navigate(ev, boat);
   for (const car of ev.convoy) move(ev, car, sweep);
+  battleFrame(ev);
 }

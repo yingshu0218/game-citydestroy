@@ -57,8 +57,7 @@ export function resetWardens() {
   for (const w of S.wardens) w.group.visible = true;
 }
 export function changeDefense() {
-  if (S.invasion || S.operations.some((ev) => ev.air))
-    S.defenseEnabled = !S.defenseEnabled;
+  if (S.invasion || S.operations.length) S.defenseEnabled = !S.defenseEnabled;
 }
 
 // Streaks are independent animation clips with their own immutable line

@@ -1,6 +1,6 @@
 {
   "name": "luwan-city",
-  "version": "2.14.0",
+  "version": "2.15.0",
   "description": "鹭湾市 · 3D 城市破坏沙盒",
   "scripts": {
     "test": "node --test physics.test.mjs",

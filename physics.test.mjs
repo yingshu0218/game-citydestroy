@@ -2386,7 +2386,7 @@ test("增援行动横竖屏跟拍可见，关停守军后没有拦截，气垫�
   }
 });
 
-test("增援行动三种模式完整共演，守军反击产生可见反馈，只有场景接触改变建筑，结束后无残留", () => {
+test("增援行动三种模式完整共演，守军反击，结束后只保留街道残骸和城市损伤", () => {
   const base = invasionScene();
   S.dt = 0.1;
   for (const op of operations) assert(beginOperation(op.kind));
@@ -2398,7 +2398,7 @@ test("增援行动三种模式完整共演，守军反击产生可见反馈，�
   };
   let sawTraffic = false;
   try {
-    for (let j = 0; j < 301 && S.operations.length; j++) {
+    for (let j = 0; j < 360 && S.operations.length; j++) {
       S.time += S.dt;
       fxFrame();
       living();
@@ -2413,20 +2413,23 @@ test("增援行动三种模式完整共演，守军反击产生可见反馈，�
     );
     assert(S.damage > 0 && S.houses.some((b) => b.loss > 0));
     assert.deepEqual(
-      [
-        swarm.landed,
-        swarm.blocked,
-        rotor.landed,
-        rotor.blocked,
-        landing.landed,
-      ],
-      [24, 12, 27, 9, 24],
+      [swarm.landed, swarm.blocked, rotor.landed, rotor.blocked],
+      [24, 12, 27, 9],
     );
     assert(
-      landing.used.size === 24 &&
+      landing.used.size === landing.landed &&
+        landing.landed > 0 &&
+        landing.landed <= 24 &&
+        landing.landed === landing.convoy.reduce((n, c) => n + c.next, 0) &&
         swarm.map.used.size === 36 &&
         rotor.map.used.size === 27,
     );
+    assert(landing.shots.guard > 0 && landing.shots.landing > 0);
+    assert(
+      landing.losses.length > 0 && landing.losses.length === S.wrecks.length,
+    );
+    assert(S.wrecks.every((w) => w.mesh.parent === S.scene && w.heat > 0));
+    assert(!S.groundBattle);
     assert.equal(swarm.wave, 2);
     assert.equal(rotor.wave, 2);
     assert(swarm.airPops && rotor.airPops);
@@ -2447,4 +2450,252 @@ test("增援行动三种模式完整共演，守军反击产生可见反馈，�
     resetPhysics();
   }
   assert.equal(S.scene.children.length, base);
+});
+
+import { wreckFrame } from "./src/wreckage.js";
+
+function driveStreet(ev, until, check) {
+  while (ev.time + 1e-6 < until) {
+    S.dt = 0.05;
+    S.time += S.dt;
+    ev.time += S.dt;
+    landingFrame(ev, () => {});
+    wreckFrame(() => {});
+    living();
+    check?.();
+    ev.light.flush();
+    ev.glow.flush();
+  }
+}
+
+test("街战双方各有三辆坦克和三辆装甲车，交替开火，受损的车冒烟并留下可持续燃烧的车壳", () => {
+  const base = invasionScene();
+  const old = S.playSound;
+  const heard = new Set();
+  S.playSound = (type) => heard.add(type);
+  try {
+    assert(beginOperation("landing"));
+    const ev = S.groundBattle;
+    for (const team of [ev.convoy, ev.guards]) {
+      assert.equal(team.length, 6);
+      assert.equal(team.filter((c) => c.tank).length, 3);
+      assert.equal(new Set(team.map((c) => c.pivot)).size, 6);
+    }
+    driveStreet(ev, 13.6);
+    assert(ev.guards.every((c) => c.onRoad && c.pos.y < 0.08));
+    assert(ev.armor.some((c) => Math.abs(c.pivot.rotation.y) > 0.08));
+    assert(ev.flying.some((f) => f.guard && f.p.distanceTo(f.q) > 9));
+    driveStreet(ev, 17.2);
+    assert(ev.armor.some((c) => c.hp && c.smoke));
+    assert(ev.shots.guard && ev.shots.landing);
+    driveStreet(ev, 30.7);
+    assert(heard.has("streetBoom") && heard.has("streetBurst"));
+    assert(ev.units.every((boat) => !boat.pinned));
+    for (const side of [ev.guards, ev.convoy]) {
+      assert(side.some((c) => c.hp > 0));
+      assert(side.some((c) => c.wreck && c.tank));
+      assert(side.some((c) => c.wreck && !c.tank));
+    }
+    const ruins = [...S.wrecks];
+    assert(ruins.length >= 6);
+    for (const w of ruins) {
+      assert(w.mesh.parent === S.scene && w.heat > 0 && w.pos.y <= w.base);
+      assert(w.road && S.roadObstacles.includes(w));
+      assert(w.mesh.geometry.attributes.position.count > 200);
+    }
+    const layer = S.scene.getObjectByName("街面火焰与焦痕");
+    assert.equal(layer.geometry.instanceCount, ruins.length * 4);
+    const positions = ruins.map((w) => w.pos.clone());
+    stopEvent();
+    living();
+    assert(!ev.root.parent && !S.groundBattle);
+    assert(
+      ruins.every(
+        (w, i) =>
+          w.pos.equals(positions[i]) &&
+          S.roadObstacles.includes(w) &&
+          w.mesh.parent === S.scene,
+      ),
+    );
+    const w = ruins[0],
+      now = w.age;
+    S.paused = true;
+    wreckFrame(() => {});
+    assert.equal(w.age, now);
+    S.paused = false;
+    const weather = S.rain;
+    try {
+      S.rain = 0;
+      const init = w.heat;
+      wreckFrame(() => {});
+      const dry = w.heat;
+      S.rain = 1;
+      wreckFrame(() => {});
+      assert(dry - w.heat > (init - dry) * 2);
+      for (let n = 0; n < 600; n++) wreckFrame(() => {});
+      assert(ruins.every((w) => w.heat === 0 && w.mesh.parent === S.scene));
+      assert.equal(layer.geometry.instanceCount, ruins.length);
+    } finally {
+      S.rain = weather;
+    }
+    assert(beginOperation("landing"));
+    driveStreet(S.groundBattle, 7);
+    assert(
+      ruins.every(
+        (w, i) => w.pos.equals(positions[i]) && S.roadObstacles.includes(w),
+      ),
+    );
+    resetFX();
+    resetPhysics();
+    assert(
+      !S.wrecks.length && !layer.parent && ruins.every((w) => !w.mesh.parent),
+    );
+    assert.equal(S.scene.children.length, base);
+  } finally {
+    S.paused = false;
+    S.playSound = old;
+    resetFX();
+    resetPhysics();
+  }
+});
+test("街战中场景爆炸能分别击毁双方车辆，重复打击不会复制残骸，起火后不再行驶或开火", () => {
+  invasionScene();
+  try {
+    assert(beginOperation("landing"));
+    const ev = S.groundBattle;
+    driveStreet(ev, 12.85);
+    const units = [ev.guards[1], ev.convoy[0]];
+    const spots = units.map((c) => c.pos.clone().add(V(0, 1.88, 0)));
+    for (const [i, p] of spots.entries()) {
+      const c = units[i],
+        hp = c.hp;
+      strike(p, 2.2, 8);
+      assert.equal(c.hp, hp - 1);
+      strike(p, 2.2, 34);
+      strike(p, 2.2, 34);
+      assert(c.wreck && !c.hp && c.mesh === c.wreck.mesh);
+      assert.equal(S.wrecks.length, i + 1);
+    }
+    driveStreet(ev, 20);
+    for (const [i, c] of units.entries()) {
+      assert(
+        c.pos.x === spots[i].x &&
+          c.pos.z === spots[i].z &&
+          !c.pace &&
+          !c.recoil,
+      );
+      assert(!ev.flying.some((f) => f.to === c));
+    }
+    assert(ev.units.every((b) => !b.pinned));
+    stopEvent("landing");
+    assert(units.every((c) => c.mesh.parent === S.scene));
+  } finally {
+    resetFX();
+    resetPhysics();
+  }
+});
+test("街战守军可中途加入或停火，重新打开不会让登陆车辆瞬移倒退", () => {
+  invasionScene();
+  try {
+    assert(beginOperation("landing"));
+    const ev = S.groundBattle;
+    changeDefense();
+    driveStreet(ev, 14.3);
+    assert(!ev.guards.some((c) => c.mesh.visible) && !ev.shots.guard);
+    const far = ev.convoy[0].distance;
+    assert(far > 52);
+    changeDefense();
+    driveStreet(ev, 17.8, () => assert(ev.convoy[0].distance >= far));
+    assert(ev.shots.guard && ev.shots.landing);
+    const before = { ...ev.shots };
+    changeDefense();
+    driveStreet(ev, 21.6);
+    assert.deepEqual(ev.shots, before);
+    assert(ev.guards.every((c) => c.mesh.visible));
+  } finally {
+    resetFX();
+    resetPhysics();
+  }
+});
+test("街战前在甲板上被击毁的坦克随艇移动，结束时保留承载残骸的甲板，重建统一清除", () => {
+  const base = invasionScene();
+  try {
+    assert(beginOperation("landing"));
+    const ev = S.groundBattle,
+      c = ev.convoy[0];
+    driveStreet(ev, 2);
+    const p = c.pos.clone();
+    strike(p.clone().add(V(0, 2, 0)), 2.2, 38);
+    const w = c.wreck;
+    assert(w && c.ship.pinned === w);
+    driveStreet(ev, 11);
+    assert(w.pos.distanceTo(p) > 10 && !w.road);
+    stopEvent();
+    assert(w.platform.parent === S.scene && w.mesh.parent === S.scene);
+    resetFX();
+    resetPhysics();
+    assert(!w.platform.parent && !w.mesh.parent);
+    assert.equal(S.scene.children.length, base);
+  } finally {
+    resetFX();
+    resetPhysics();
+  }
+});
+
+test("街战后靠近燃烧残骸能听到爆裂声，转身时声像反向，火灭后静音", () => {
+  invasionScene();
+  try {
+    const room = { density: 0, left: 0, right: 0 },
+      right = V(1, 0, 0);
+    const mix = (direction) => ambience(direction, room).embers;
+    assert(fs.statSync("audio/embers.mp3").size > 30000);
+    assert.equal(mix(right)[0], 0);
+    assert(beginOperation("landing"));
+    const ev = S.groundBattle;
+    driveStreet(ev, 6);
+    const c = ev.guards[0];
+    strike(c.pos.clone().add(V(0, 2, 0)), 2, 32);
+    stopEvent();
+    S.cam.copy(c.pos).add(V(-7, 2, 0));
+    const near = mix(right);
+    assert(near[0] > 0 && near[1] > 0 && mix(V(-1, 0, 0))[1] < 0);
+    S.cam.y += 140;
+    assert(mix(right)[0] < near[0] * 0.06);
+    c.wreck.heat = 0;
+    assert.equal(mix(right)[0], 0);
+  } finally {
+    resetFX();
+    resetPhysics();
+  }
+});
+test("街战重复登陆会改选通畅路口，先前的残骸仍阻塞车道，多批火焰能同时保留", () => {
+  invasionScene();
+  try {
+    let originals;
+    for (let n = 0; n < 3; n++) {
+      const before = S.wrecks.slice();
+      assert(beginOperation("landing"));
+      const ev = S.groundBattle;
+      if (n === 0) originals = ev.units.map((b) => b.z);
+      if (n === 1) assert(ev.units.every((b, i) => b.z !== originals[i]));
+      driveStreet(ev, 31, () => {
+        for (const car of ev.convoy) {
+          if (!car.onRoad || car.wreck) continue;
+          for (const w of before)
+            if (w.road) assert(car.pos.distanceTo(w.pos) > 7);
+        }
+      });
+      stopEvent();
+      assert(before.every((w) => w.mesh.parent === S.scene));
+    }
+    assert(S.wrecks.length > 12);
+    const layer = S.scene.getObjectByName("街面火焰与焦痕");
+    assert(
+      layer.geometry.instanceCount <= layer.geometry.attributes.anchor.count,
+    );
+    assert(layer.geometry.instanceCount > S.wrecks.length);
+  } finally {
+    resetFX();
+    resetPhysics();
+  }
 });

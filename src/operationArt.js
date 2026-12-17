@@ -442,6 +442,204 @@ function carrier() {
   }
   return g.geo();
 }
+
+// The two crews have different paint and roof markings, visible even
+// from the widest cut. Tracks, wheels, hull and turret remain on the wreck.
+function tracked() {
+  const g = new Batch();
+  body(
+    g,
+    [
+      [-4.42, 1.21, 0.34, 1.85],
+      [-3.14, 1.38, 0.78, 2.13],
+      [2.68, 1.38, 0.78, 2.15],
+      [4.11, 1.19, 0.65, 1.94],
+    ],
+    [sage, olive, olive, graphite, shadow, graphite, olive, olive],
+  );
+  for (const s of sides) {
+    const at = s * 1.82;
+    const outline = [
+      [-4.24, 0.69],
+      [-3.44, 0.028],
+      [3.39, 0.028],
+      [4.09, 0.76],
+      [3.89, 1.38],
+      [-3.88, 1.38],
+    ];
+    loft(
+      g,
+      [-0.46, 0.46].map((d) => outline.map(([x, y]) => [x, y, at + d])),
+      [shadow, graphite],
+    );
+    for (let i = 0; i < 7; i++) {
+      const x = -3.53 + i * 1.16;
+      const y = i === 6 || !i ? 0.84 : 0.67;
+      drum(
+        g,
+        x,
+        y,
+        s * 2.285,
+        [
+          [-0.11, 0.56],
+          [0.11, 0.56],
+        ],
+        2,
+        [graphite, shadow],
+        graphite,
+        12,
+      );
+      drum(
+        g,
+        x,
+        y,
+        s * 2.398,
+        [
+          [-0.015, 0.42],
+          [0.015, 0.42],
+        ],
+        2,
+        [steel, olive],
+        olive,
+        12,
+      );
+      drum(
+        g,
+        x,
+        y,
+        s * 2.43,
+        [
+          [-0.05, 0.14],
+          [0.05, 0.14],
+        ],
+        2,
+        [sage, sage],
+        graphite,
+        8,
+      );
+      g.box(x, 1.68, at, 1.105, 0.73, 1.18, i % 3 ? sage : olive);
+      g.box(x, 1.51, 2.44 * s, 0.84, 0.08, 0.066, graphite);
+    }
+    for (let j = 0; j < 20; j++)
+      g.box(-3.26 + j * 0.34, 0.146, s * 2.3, 0.251, 0.235, 0.16, graphite);
+    g.box(-3.73, 1.89, at, 0.8, 0.21, 1.11, olive);
+    g.box(-4.16, 1.88, at, 0.08, 0.18, 0.56, white);
+    g.box(3.97, 1.68, at, 0.27, 0.32, 0.45, orange);
+    for (let j = 0; j < 7; j++)
+      g.box(2.57 + j * 0.142, 2.196, s * 0.76, 0.092, 0.075, 1.24, graphite);
+    g.line([-3.73, 1.856, 0.08 * s], [-3.13, 2.212, 0.97 * s], 0.176, white);
+    g.box(-1.65, 2.06, s * 1.96, 1.3, 0.065, 0.64, orange);
+  }
+  return g.geo();
+}
+function cupola() {
+  const g = new Batch();
+  body(
+    g,
+    [
+      [-2.26, 0.58, 0.28, 0.81],
+      [-1.24, 0.65, 0.67, 1.54],
+      [0.97, 0.65, 0.67, 1.58],
+      [2.59, 0.65, 0.5, 1.33],
+    ],
+    [sage, sage, olive, olive, graphite, olive, olive, sage],
+  );
+  for (const s of sides) {
+    for (let i = 0; i < 4; i++) {
+      g.box(-1.21 + i * 0.94, 0.65, 1.53 * s, 0.82, 0.74, 0.235, olive);
+      g.box(
+        -1.21 + i * 0.94,
+        0.64,
+        1.657 * s,
+        0.77,
+        0.21,
+        0.066,
+        i % 3 ? orange : white,
+      );
+    }
+    g.line([1.93, 0.88, 1.18 * s], [2.41, 2.47, 1.26 * s], 0.052, graphite);
+    drum(
+      g,
+      0.28,
+      1.375,
+      0.61 * s,
+      [
+        [-0.08, 0.5],
+        [0.09, 0.47],
+      ],
+      1,
+      [graphite, steel],
+      olive,
+      12,
+    );
+    g.box(-0.7, 1.47, 0.68 * s, 0.47, 0.32, 0.47, olive);
+    g.box(-0.95, 1.48, 0.68 * s, 0.05, 0.17, 0.4, windowBlue);
+    g.box(1.59, 1.214, s * 0.62, 0.64, 0.114, 1.17, orange);
+  }
+  g.box(-1.29, 1.27, 0, 0.27, 0.08, 1.56, white);
+  g.box(2.28, 0.76, 0, 0.8, 0.96, 2.62, olive);
+  for (let j = 0; j < 8; j++)
+    g.box(2.69, 0.78, j * 0.32 - 1.12, 0.12, 0.73, 0.125, graphite);
+  return g.geo();
+}
+function barrel() {
+  const g = new Batch();
+  g.box(-1.63, 0, 0, 1.36, 0.79, 1.18, olive);
+  drum(
+    g,
+    0,
+    0,
+    0,
+    [
+      [-6.49, 0.219],
+      [-6.09, 0.216],
+      [-5.92, 0.148],
+      [-4.55, 0.148],
+      [-4.4, 0.21],
+      [-3.59, 0.21],
+      [-3.46, 0.148],
+      [-2.18, 0.2],
+    ],
+    0,
+    [steel, graphite],
+    shadow,
+    12,
+  );
+  for (const x of [-6.14, -3.18, -2.97])
+    drum(
+      g,
+      x,
+      0,
+      0,
+      [
+        [-0.059, 0.224],
+        [0.059, 0.224],
+      ],
+      0,
+      [sand, sand],
+      sand,
+      12,
+    );
+  return g.geo();
+}
+function repaint(build, defender) {
+  const geo = build();
+  const palette = [
+    [olive, defender ? 0x344f68 : 0x866243],
+    [sage, defender ? 0x597b96 : 0xb5966a],
+    [orange, defender ? 0x50ecff : 0xff6e23],
+    [sand, defender ? 0xadd5ee : 0xf9ca75],
+  ];
+  const colors = geo.getAttribute("color");
+  const map = new Map(palette.map(([from, to]) => [from, new T.Color(to)]));
+  const color = new T.Color();
+  for (let i = 0; i < colors.count; i++) {
+    const c = map.get(color.fromBufferAttribute(colors, i).getHex());
+    if (c) colors.setXYZ(i, c.r, c.g, c.b);
+  }
+  return geo;
+}
+
 export function motorPool(ev) {
   const geometry = new Map();
   const material = new T.MeshPhongMaterial({
@@ -451,6 +649,10 @@ export function motorPool(ev) {
     specular: 0x435364,
   });
   ev.paint = material;
+  ev.stock = geometry;
+  const kits = [false, true].map((blue) =>
+    [tracked, carrier, cupola, barrel].map((fn) => () => repaint(fn, blue)),
+  );
   function part(build, parent, x = 0, y = 0, z = 0) {
     if (!geometry.has(build)) geometry.set(build, build());
     const mesh = new T.Mesh(geometry.get(build), material);
@@ -480,6 +682,22 @@ export function motorPool(ev) {
       mesh.add(mesh.wake);
       return mesh;
     },
-    rover: () => make(carrier, "岩甲 · 无人车"),
+    armor: (defender, tank) => {
+      const [hull, truck, top, tube] = kits[+defender];
+      const mesh = make(
+        tank ? hull : truck,
+        (defender ? "海岸守军" : "登陆部队") + (tank ? " · 坦克" : " · 装甲车"),
+      );
+      const pivot = new T.Group();
+      mesh.add(pivot);
+      pivot.position.set(tank ? -0.14 : 0.4, tank ? 2.09 : 3.09, 0);
+      pivot.scale.setScalar(tank ? 1 : 0.55);
+      const turret = part(top, pivot);
+      const gun = part(tube, pivot, 0, 0.64, 0);
+      const tip = new T.Object3D();
+      tip.position.x = -6.51;
+      gun.add(tip);
+      return { mesh, pivot, gun, turret, tip };
+    },
   };
 }

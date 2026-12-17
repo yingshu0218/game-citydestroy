@@ -6,6 +6,8 @@ import { S, V, clamp, rnd } from "./core.js";
 // offline use. Each row sets sample choice, retrigger gap, range of speeds,
 // relative level and low-pass ceiling. There are no pitched UI oscillators.
 const banks = {
+  streetBoom: ["pressureA pressureB", 0.11, 0.69, 0.8, 1.18, 7600],
+  streetBurst: ["coastA coastB", 0.16, 0.9, 1.025, 0.77, 10600],
   salvo: ["coastA coastB", 0.19, 0.95, 1.055, 1.04, 10900],
   airCrack: ["pressureA pressureB", 0.172, 0.88, 1.084, 1.17, 11900],
   slip: ["airRush", 0.85, 0.94, 1.08, 0.96, 11700],
@@ -62,6 +64,8 @@ S.sound = true;
 const tracking = new Map(),
   eventVoices = new Map();
 const ranges = {
+  streetBoom: 239,
+  streetBurst: 174,
   thunder: 592,
   tyre: 12,
   wade: 6,
@@ -88,6 +92,8 @@ const ranges = {
   windcut: 454,
 };
 const highPriority = new Set([
+  "streetBoom",
+  "streetBurst",
   "airCrack",
   "slip",
   "salvo",

@@ -367,3 +367,10 @@ recording credits and license links above for the original artists.
 Edits include crossfading overlapping takes, layering, filtering,
 resampling, timing and gain changes, and MP3 encoding. The game adds
 spatial panning, distance filtering and reflections during playback.
+
+Street fire sound design (2.15)
+embers is a new loop edited from the game's buffet, rumble, surf,
+breakA, clack and flintB recordings. See the credits and license links
+above for the source artists. Processing includes crossfading,
+band-pass filtering, resampling, arranging short transients, layering,
+compression and MP3 encoding. No artist endorsement is implied.

@@ -2152,3 +2152,46 @@ body:has(#tideDesk:not([hidden])) #world:active {
     display: none;
   }
 }
+
+#groundCount {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.86em;
+  margin-left: auto;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+#opAttackers {
+  color: #ffb87a;
+}
+#opDefenders {
+  color: #8bebe9;
+}
+#raid #opWrecks {
+  height: 2.15em;
+  background: #ffae441c;
+  color: #ffd597;
+  border: 1px solid #ffc37d54;
+  padding: 0 0.63em;
+  width: auto;
+}
+#raid #opWrecks:disabled {
+  background: none;
+  color: #c0c6cf;
+  border-color: #ffffff26;
+}
+#raid #opWrecks:not(:disabled):hover {
+  background: #ffae4442;
+}
+#locationList #wreckPlace {
+  color: #ffd597;
+}
+@media (max-width: 400px) {
+  #groundCount {
+    gap: 0.55em;
+  }
+  #raid .opSummary {
+    gap: 0.48em;
+  }
+}

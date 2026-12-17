@@ -36,6 +36,8 @@ function bayResponse(ctx) {
   return buf;
 }
 const returns = {
+  streetBoom: 0.42,
+  streetBurst: 0.31,
   salvo: 0.34,
   airCrack: 0.32,
   slip: 0.18,
@@ -206,8 +208,8 @@ export function soundstage(ctx, out, clips) {
       pan = 0,
       near = 0,
       motion = 0;
-    for (const unit of [...ev.units, ...ev.convoy]) {
-      if (!unit.mesh.visible) continue;
+    for (const unit of [...ev.units, ...(ev.armor || ev.convoy)]) {
+      if (!unit.mesh.visible || unit.wreck) continue;
       const delta = unit.mesh.position.clone().sub(S.cam),
         d = delta.length();
       const level = 1 / Math.hypot(1, d / (quiet ? 111 : 152));

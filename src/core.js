@@ -17,7 +17,12 @@ export const pick = (arr) => arr[Math.floor(rand(0, arr.length))];
 export const road = (z) => -18 + 0.00051 * (z + 58) ** 2;
 export const coast = (z) =>
   road(z) + 36 + 3.5 * Math.sin(0.033 * z) + 3 * Math.sin(0.071 * z);
-export const beachGaps = [-30, 162, -270];
+export const landingSites = [-30, 162, -270].map((center) => [
+  center,
+  center - 36,
+  center + 36,
+]);
+export const beachGaps = landingSites.flat();
 export const reef = { x: 59, z: -117, r: 14 };
 export const onReef = (x, z) =>
   (x - reef.x) ** 2 + (z - reef.z) ** 2 <= reef.r ** 2;
@@ -63,6 +68,8 @@ export const S = {
   mode: 0,
   selected: [0, 0],
   operations: [],
+  wrecks: [],
+  groundBattle: null,
   rider: null,
   paused: false,
   aimX: 0,

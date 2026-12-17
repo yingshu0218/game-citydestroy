@@ -26,6 +26,7 @@ import {
   dialog,
   resume,
   toggleSound,
+  visitWreck,
 } from "./ui.js";
 import { fire, tools, isEvent, stopEvent, cooldownSlot } from "./powers.js";
 import { overviewBarrage } from "./barrage.js";
@@ -73,6 +74,11 @@ function target() {
           if (cable.visible) ray.intersectObject(cable, false, hit);
     }
   for (const a of S.afloat || []) ray.intersectObject(a.mesh, false, hit);
+  for (const vehicle of [...(S.groundBattle?.armor || []), ...S.wrecks]) {
+    if (vehicle.wreck || !vehicle.mesh.visible) continue;
+    vehicle.mesh.updateWorldMatrix(true, true);
+    ray.intersectObject(vehicle.mesh, true, hit);
+  }
   ray.intersectObject(S.cars, false, hit);
   ray.intersectObject(S.crossing.cars, false, hit);
   ray.intersectObject(S.postMesh, false, hit);
@@ -210,6 +216,7 @@ export function controls() {
     if (/^Digit[0-9]$/.test(e.code)) choose((Number(e.code[5]) + 9) % 10, true);
     if (e.code === "KeyG")
       currentOp() ? followOperation(currentOp()) : followFlight();
+    if (e.code === "KeyK") visitWreck();
     if (e.code === "KeyB") changeDefense();
     if (e.code === "KeyX") stopEvent();
     if (e.code === "KeyV") {

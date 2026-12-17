@@ -1,3 +1,4 @@
+import { clearWrecks } from "./wreckage.js";
 import { clearSurge } from "./surge.js";
 import { floodFrame } from "./surgeImpact.js";
 import {
@@ -885,6 +886,8 @@ export function settlement(b = S.houses[0]) {
   return true;
 }
 export function strike(p, r, power, opt = {}) {
+  if (!opt.burningVehicle && S.groundBattle)
+    S.groundBattle.blast(p, r, power, opt);
   const water = openWater(p.x, p.z) && p.y < 3;
 
   for (let i = rubble.length - 1; i >= 0; i--) {
@@ -2042,6 +2045,7 @@ export function physicsFrame() {
   chunksFrame();
 }
 export function resetPhysics() {
+  clearWrecks();
   clearSurge();
   clearRunoff();
   windDebt = 0;

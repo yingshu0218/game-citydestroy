@@ -50,9 +50,9 @@ export const operations = [
     kind: "landing",
     name: "两栖登陆",
     key: "0",
-    text: "三艘气垫艇抢滩，六辆装甲车驶入滨海大道",
+    text: "三艘气垫艇抢滩，坦克与装甲车在滨海大道交战",
     air: false,
-    duration: 27,
+    duration: 34,
   },
 ];
 export const operationAt = (index = S.selected[0]) =>
@@ -75,13 +75,17 @@ export function currentOp() {
 }
 export function operationLabel(ev) {
   if (!ev.air)
-    return ev.time < 6
+    return ev.time < 6.5
       ? "抢滩"
-      : ev.time < 10.6
+      : ev.time < 11.6
         ? "卸载"
-        : ev.time < 24.5
-          ? "车队推进"
-          : "撤离";
+        : ev.time < 13
+          ? "迎战"
+          : ev.time < 30
+            ? S.defenseEnabled
+              ? "街区交火"
+              : "车队推进"
+            : "战后街景";
   return "第 " + (ev.wave + 1) + "/3 波";
 }
 const level = (n) => clamp(n, 0, 1);
@@ -416,15 +420,19 @@ export function beginOperation(kind) {
 export function endOperation(ev) {
   const index = S.operations.indexOf(ev);
   if (index < 0) return;
-  if (S.rider?.ev === ev) leaveFlight(true);
+  if (S.rider?.ev === ev)
+    leaveFlight(ev.air || ev.time < ev.duration || !ev.losses?.length);
   S.operations.splice(index, 1);
   if (ev.air) restTowers(ev);
-  else if (S.roadObstacles)
-    S.roadObstacles = S.roadObstacles.filter((o) => !ev.convoy.includes(o));
+  else {
+    ev.finishBattle();
+    if (S.roadObstacles)
+      S.roadObstacles = S.roadObstacles.filter((o) => !ev.armor.includes(o));
+  }
   S.stopFlybys?.(ev);
   clearLight(ev);
   ev.root.removeFromParent();
-  const buffers = new Set();
+  const buffers = new Set(ev.stock.values());
   ev.root.traverse((o) => {
     if (o.material) buffers.add(o.material);
     if (o.geometry) buffers.add(o.geometry);

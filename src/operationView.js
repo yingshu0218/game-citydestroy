@@ -18,6 +18,31 @@ export function frameOperation(ev) {
   const aim = ev.air ? V(-43, 86, -181) : V(54, 10, -85);
   S.fly(...face(eye, aim));
 }
+// The lane between the vehicles gives a clear sightline under the palms.
+function besideWreck(w, slim, arc = 0) {
+  const side = w.team === "guard" ? 1 : -1;
+  const delta = V(9.7 + slim * 5, 5.4 + slim * 2, 11 + slim * 5.5).multiply(
+    V(side, 1, -side),
+  );
+  delta.applyAxisAngle(V(0, 1, 0), arc);
+  return [w.pos.clone().add(delta), w.pos.clone().add(V(0, 2.55, 0))];
+}
+let lastIndex = -1,
+  previousWreck;
+export function inspectWreck() {
+  const total = S.wrecks.length;
+  if (!total || S.paused || S.surge?.challenge) return;
+  lastIndex =
+    S.wrecks.at(-1).mesh.uuid !== previousWreck || lastIndex <= 0
+      ? total - 1
+      : lastIndex - 1;
+  previousWreck = S.wrecks.at(-1).mesh.uuid;
+  const [eye, aim] = besideWreck(
+    S.wrecks[lastIndex],
+    clamp((1.1 - S.camera.aspect) * 1.54, 0, 1),
+  );
+  S.fly(...face(eye, aim));
+}
 function tracking(ev, t) {
   const slim = clamp((1.1 - S.camera.aspect) * 1.54, 0, 1);
   let aim, eye;
@@ -86,6 +111,42 @@ function tracking(ev, t) {
         ),
       drive,
     );
+    if (t > 11.35 && ev.guards[0].onRoad && S.defenseEnabled) {
+      // Begin over the first tank. Cut to the reverse angle on the
+      // third street as the next pair starts exchanging fire.
+      const reverse = t >= 20.65;
+      const unit = reverse ? ev.guards[5] : ev.convoy[0];
+      const other = reverse ? ev.convoy[5] : ev.guards[0];
+      const f = reverse ? 1 : blend((t - 11.35) / 2.12);
+      const push = reverse ? blend((t - 20.65) / 6) : blend((t - 13.47) / 6.5);
+      const v = other.pos.clone().sub(unit.pos);
+      v.y = 0;
+      v.normalize();
+      const angle = reverse ? 1 : -1;
+      const focus = unit.pos
+        .clone()
+        .addScaledVector(v, 11 - 7 * push + slim * 3)
+        .add(V(0, 2.61, 0));
+      const along = unit.pos
+        .clone()
+        .add(
+          V(
+            angle * (6 - push * 2),
+            10.7 - 4.6 * push + 3 * slim,
+            -angle * (19 - 5 * push + 8 * slim),
+          ),
+        );
+      aim.lerp(focus, f);
+      eye.lerp(along, f);
+    }
+    if (t >= 30 && ev.losses.length) {
+      const last = ev.losses.at(-1);
+      [eye, aim] = besideWreck(
+        last,
+        slim,
+        0.33 - 0.66 * blend((t - 30) / 3.95),
+      );
+    }
   }
   eye.y = clamp(Math.max(eye.y, surfaceHeight(eye.x, eye.z) + 6), 5, 472);
   return face(eye, aim);

@@ -1167,8 +1167,11 @@ export function living() {
         size: V(4, 1, 3),
       });
   const column = S.operations.find((ev) => ev.kind === "landing");
-  if (column)
-    for (const car of column.convoy) if (car.onRoad) obstacles.push(car);
+  const heavyTraffic = column
+    ? column.armor.filter((a) => a.onRoad && a.mesh.visible && !a.wreck)
+    : [];
+  for (const w of S.wrecks) if (w.road) heavyTraffic.push(w);
+  obstacles.push(...heavyTraffic);
   S.roadObstacles = obstacles;
   for (let i = 0; i < cars.length; i++) {
     const c = cars[i];
@@ -1202,6 +1205,7 @@ export function living() {
     let clearance = Infinity;
     if (column && c.x > 9) {
       for (const car of column.convoy) {
+        if (car.wreck) continue;
         const age = column.time - car.ship.start;
         if (car.seat === 1 && age > 4.3 && car.distance < 44) {
           const before = c.z - car.ship.z - 10;
@@ -1210,6 +1214,12 @@ export function living() {
         if (car.onRoad && c.z > car.pos.z)
           clearance = Math.min(clearance, c.z - car.pos.z - 8);
       }
+    }
+    for (const car of heavyTraffic) {
+      const lateral = car.pos.x - road(car.pos.z);
+      if (Math.abs(lateral - c.x) > 3.12) continue;
+      const dz = (c.z - car.pos.z) * c.s;
+      if (dz > 0) clearance = Math.min(clearance, dz - 7.85);
     }
     c.brake = clamp(
       (c.brake ?? 1) + dt * (blocked || waiting || clearance < 4 ? -2.8 : 1.04),

@@ -50,6 +50,28 @@ export function reflections(
   };
 }
 
+// Share one continuous fire loop across wrecks. The closest flames
+// carry the high crackles. Distant ones contribute a quieter low roar.
+function streetFire(cam, right) {
+  let level = 0,
+    pan = 0,
+    presence = 0;
+  for (const w of S.wrecks) {
+    if (!w.heat) continue;
+    const dx = w.pos.x - cam.x,
+      dz = w.pos.z - cam.z;
+    const d = Math.hypot(dx, w.pos.y + 2 - cam.y, dz);
+    const v = Math.min(1, w.heat * 1.6) / (1 + (d / 21) ** 2);
+    level += v;
+    pan += (v * (dx * right.x + dz * right.z)) / Math.max(4, d);
+    presence = Math.max(presence, v);
+  }
+  return [
+    Math.min(0.36, 0.274 * level),
+    (0.79 * pan) / Math.max(0.001, level),
+    650 + presence * 8950,
+  ];
+}
 export function ambience(right, room) {
   const { cam, windV } = S;
   const shade = exposure(cam.x, cam.y, cam.z);
@@ -85,6 +107,7 @@ export function ambience(right, room) {
   // gain, stereo balance and lowpass corner. Each of these beds has
   // a different loop duration. Compass rotation never restarts a loop.
   return {
+    embers: streetFire(cam, right),
     landslide: fallingMass(S.actors, cam, right),
     wind: [0.037 + air * 0.0034, dir * 0.31, 2050 + clamp(air * 153, 0, 5600)],
     buffet: [
@@ -120,6 +143,7 @@ export function landscape(ctx, bed, clips, play) {
     "drains",
     "buffet",
     "landslide",
+    "embers",
   ]) {
     const src = ctx.createBufferSource(),
       gain = ctx.createGain(),

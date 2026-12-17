@@ -3,6 +3,7 @@ import {
   operationsHUD,
   operationTray,
 } from "./operationDesk.js";
+import { inspectWreck } from "./operationView.js";
 import { running, operationAt } from "./operations.js";
 import { initDesk, tideUI, exitSurge } from "./surgeDesk.js";
 import {
@@ -173,6 +174,11 @@ export function setMode(k) {
   $("#heightHint").hidden = !!k;
   cards();
 }
+export function visitWreck() {
+  if (!S.wrecks.length || S.paused || S.surge?.challenge) return;
+  setMode(0);
+  inspectWreck();
+}
 function locate(i) {
   setMode(0);
   closePop();
@@ -285,7 +291,8 @@ export function dialog(type) {
         ["桥区", "从地点菜单前往海湾大桥或海滨立交"],
         ["敌军炮击", "按 7 启动，先闻炮声，可看到移动的短尾迹"],
         ["蜂群 / 旋翼", "8 无人机分批俯冲，9 双旋翼机掠海"],
-        ["两栖登陆", "0 看气垫艇靠岸，装甲车沿海岸推进"],
+        ["两栖登陆", "0 登陆，橙色车队与蓝色守军在滨海大道交战。B 开关守军"],
+        ["查看残骸", "K 依次查看双方残骸。X 结束行动后仍保留，R 重建清除"],
         ["跟拍 / 返回", "G 或再次点正在进行的行动。移动时退出跟拍"],
         ["事件全景 / 结束全部", "V / X"],
         ["同时进行", "6、7、8、9、0 可同时进行。点对应 × 单独结束"],
@@ -405,7 +412,13 @@ export function ui() {
     .map((a, i) => "<button>" + icon(a[1]) + a[0] + "</button>")
     .join("");
   $$("#locationList button").forEach((a, i) => (a.onclick = () => locate(i)));
-  setupOperations(stopEvent);
+  const wreckPlace = document.createElement("button");
+  wreckPlace.id = "wreckPlace";
+  wreckPlace.hidden = true;
+  wreckPlace.setAttribute("aria-keyshortcuts", "K");
+  wreckPlace.innerHTML = icon("pin") + "查看残骸 · K";
+  $("#locationList").prepend(wreckPlace);
+  setupOperations(stopEvent, visitWreck);
   $("#protect").onclick = changeDefense;
   $("#watchFleet").onclick = () => {
     if (!S.invasion) return;
@@ -569,13 +582,23 @@ function drawMap(el, x, z, k) {
   }
   for (const ev of S.operations) {
     ctx.fillStyle = ev.air ? "#ffe9b8" : "#ffab72";
-    for (const { mesh } of [...ev.units, ...ev.convoy]) {
-      if (!mesh.visible) continue;
+    for (const { mesh, team, wreck } of [...ev.units, ...(ev.armor || [])]) {
+      if (!mesh.visible || wreck) continue;
+      if (team === "guard")
+        ctx.fillStyle = S.defenseEnabled ? "#65eaff" : "#9ca7ac";
       const p = mesh.position;
       ctx.beginPath();
       ctx.arc(p.x, p.z, (ev.kind === "swarm" ? 1.65 : 2.75) / k, 0, 2 * PI);
       ctx.fill();
     }
+  }
+  for (const w of S.wrecks) {
+    const { x, z } = w.pos;
+    ctx.strokeStyle = w.heat > 0 ? "#ff6636" : "#c0c4c8";
+    ctx.lineWidth = 2.65 / k;
+    const d = 3.8 / k;
+    line(x - d, z - d, x + d, z + d);
+    line(x - d, z + d, x + d, z - d);
   }
   for (const event of [S.invasion, S.barrage, ...S.operations])
     if (event)
@@ -682,10 +705,17 @@ function invasionUI() {
     const count = S.wardens.filter((w) => w.group.visible).length;
     const on = S.defenseEnabled && count > 0;
     $("#watch").disabled = !count;
-    $("#protect").disabled = !count;
-    $("#protect").setAttribute("aria-pressed", String(on));
+    $("#protect").disabled = !count && !S.groundBattle;
+    $("#protect").setAttribute(
+      "aria-pressed",
+      String(on || (!!S.groundBattle && S.defenseEnabled)),
+    );
     const status = !count
-      ? "阵地失守"
+      ? S.groundBattle
+        ? S.defenseEnabled
+          ? "地面守军"
+          : "守军关闭"
+        : "阵地失守"
       : !on
         ? "守军关闭"
         : ev.time < ev.airUntil
@@ -827,7 +857,13 @@ export function uiFrame() {
     const overview = Boolean(
       S.barrage?.landed || S.invasion?.next || S.operations.length,
     );
-    if (overview) drawMap($("#radar"), -124, -274, 0.354);
+    if (
+      S.groundBattle &&
+      S.rider?.ev === S.groundBattle &&
+      S.groundBattle.time > 10.6
+    )
+      drawMap($("#radar"), S.cam.x, S.cam.z, 1.48);
+    else if (overview) drawMap($("#radar"), -124, -274, 0.354);
     else drawMap($("#radar"), S.cam.x, S.cam.z, 1.16);
     oldPulses = overview;
     oldYaw = S.yaw;

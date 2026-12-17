@@ -32,7 +32,7 @@ export function operationTray(choose, stop) {
     slot.querySelector(".opCancel").onclick = () => stop(kind);
   });
 }
-export function setupOperations(stop) {
+export function setupOperations(stop, inspect) {
   $("#opView").onclick = () => frameOperation(featured());
   $("#opChase").onclick = () => followOperation(featured());
   $("#opEnd").onclick = () => {
@@ -40,6 +40,8 @@ export function setupOperations(stop) {
     if (ev) stop(ev.kind);
   };
   $("#opGuard").onclick = changeDefense;
+  $("#opWrecks").onclick = inspect;
+  $("#wreckPlace").onclick = inspect;
 }
 function change(id, text) {
   const el = $(id);
@@ -69,13 +71,14 @@ export function operationsHUD(legacy) {
       );
   });
   $("#opBar").classList.toggle("extra", !!active && legacy);
+  const wrecks = S.wrecks.length;
+  $("#wreckPlace").hidden = !wrecks;
   if (!active) return;
-  const riding = active === S.rider?.ev,
-    anyAir = S.operations.some((ev) => ev.air);
-  const single = !S.invasion && anyAir;
+  const riding = active === S.rider?.ev;
+  const single = !S.invasion;
   $("#opGuard").hidden = !single;
   if (single) {
-    const ready = S.wardens.some((w) => w.group.visible);
+    const ready = !!S.groundBattle || S.wardens.some((w) => w.group.visible);
     $("#opGuard").disabled = !ready;
     $("#opGuard").setAttribute(
       "aria-pressed",
@@ -95,8 +98,20 @@ export function operationsHUD(legacy) {
   const cancel = "仅结束" + active.name;
   $("#opEnd").setAttribute("aria-label", cancel);
   $("#opEnd").title = cancel;
-  const stats = active.air
-    ? (active.kind === "swarm" ? "拦截 " : "打断 ") + active.blocked
-    : "上岸 " + active.convoy.filter((c) => c.unloaded).length + "/6";
-  change("#opCount", stats + "　爆点 " + active.landed);
+  $("#groundCount").hidden = active.air;
+  $("#opCount").hidden = !active.air;
+  if (!active.air) {
+    const left = (units) => units.filter((c) => !c.wreck).length;
+    change("#opAttackers", "登陆 " + left(active.convoy) + "/6");
+    change(
+      "#opDefenders",
+      S.defenseEnabled ? "守军 " + left(active.guards) + "/6" : "守军停火",
+    );
+    $("#opWrecks").disabled = !wrecks;
+    change("#opWrecks", wrecks ? "看残骸 " + wrecks : "残骸 0");
+  } else {
+    const stats =
+      (active.kind === "swarm" ? "拦截 " : "打断 ") + active.blocked;
+    change("#opCount", stats + "　爆点 " + active.landed);
+  }
 }

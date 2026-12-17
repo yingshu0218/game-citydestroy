@@ -18,6 +18,7 @@ import {
   coast,
   surfaceHeight,
 } from "./core.js";
+import { wreckFrame } from "./wreckage.js";
 import { cloud, strike, attract, whirlwind } from "./physics.js";
 import { beginInvasion, endInvasion, invasionFrame } from "./invasion.js";
 import { beginBarrage, endBarrage, barrageFrame } from "./barrage.js";
@@ -500,6 +501,7 @@ export function fxFrame() {
   invasionFrame();
   barrageFrame();
   operationFrame();
+  wreckFrame(cloud);
   const dt = S.dt;
   for (let i = effects.length - 1; i >= 0; i--) {
     const f = effects[i];
