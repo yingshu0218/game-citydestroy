@@ -58,6 +58,25 @@ function record(s) {
     } catch {}
   }
 }
+// Look along the wave front from the bay or down at the first two
+// streets. A view change never restarts the running flood.
+export function waveView(near, instant = false) {
+  const s = S.surge;
+  if (!s || s.challenge) return;
+  s.near = near;
+  const slim = clamp((1.18 - S.camera.aspect) * 1.46, 0, 1);
+  const eye = near
+    ? V(29 + 29 * slim, 28 + slim * 22, 66 + slim * 39)
+    : V(117 + 91 * slim, 65 + 55 * slim, 154 + 69 * slim);
+  const aim = near ? V(-41, 6, 7) : V(-20, 6, -5);
+  const dir = aim.sub(eye);
+  S.fly(
+    eye,
+    Math.atan2(dir.x, -dir.z),
+    Math.atan2(dir.y, Math.hypot(dir.x, dir.z)),
+    instant,
+  );
+}
 export function enterSurge(challenge = true) {
   takeView();
   if (S.surge?.phase === "active" && !S.surge.challenge) {
@@ -73,7 +92,7 @@ export function enterSurge(challenge = true) {
     $("#tideDesk").hidden = !challenge;
   }
   if (S.surge.challenge) focus();
-  else S.fly(V(117, 57, 154), -0.64, -0.3, true);
+  else waveView(false, true);
   tideUI();
 }
 export function exitSurge() {
@@ -109,6 +128,10 @@ export function initDesk(opts) {
   };
   button("surgeOpen", () => enterSurge());
   button("freeWave", () => enterSurge(false));
+  button("waveView", () => {
+    takeView();
+    waveView(!S.surge?.near);
+  });
   button("tideClose", exitSurge);
   button("tideReturn", exitSurge);
   button("tidePause", () => methods.dialog("pause"));
@@ -154,8 +177,8 @@ export function initDesk(opts) {
       state: btn.querySelector(".gateState"),
     });
   }
-  if (new URLSearchParams(location.search).get("demo") === "surge")
-    enterSurge();
+  const demo = new URLSearchParams(location.search).get("demo");
+  if (demo === "surge" || demo === "wave") enterSurge(demo === "surge");
 }
 export function surgeKey(code) {
   if (code.startsWith("Digit")) toggleGate(Number(code.slice(5)) - 1);
@@ -227,9 +250,49 @@ function updateButtons(s, done) {
   write($("#gateCount"), s.selected.length + " / 2");
   write($("#tideBest"), best ? "最佳 " + best + " 分" : "切换约 2 秒");
 }
+function waveReport(s) {
+  const el = $("#waveReport");
+  el.hidden =
+    !s ||
+    s.challenge ||
+    s.played ||
+    (s.endTime !== undefined && S.time - s.endTime > 8);
+  if (el.hidden) return;
+  const approaching = s.time < s.timing[0] && s.peakDepth < 0.1;
+  const stage = approaching
+    ? "巨浪逼近"
+    : s.phase === "drain"
+      ? "灾情统计"
+      : s.time > 17
+        ? "潮水回落"
+        : s.facades
+          ? "街区受冲击"
+          : "巨浪越堤";
+  write($("#wavePhase"), stage);
+  write(
+    $("#waveWater"),
+    approaching
+      ? Math.ceil(s.timing[0] - s.time) + " 秒到岸"
+      : "最深 " + n0(s.maxRoad) + " 米",
+  );
+  const view = $("#waveView");
+  write(view, s.near ? "全景" : "近看");
+  view.setAttribute("aria-pressed", String(!!s.near));
+  write(
+    $("#waveLoss"),
+    "受损 " +
+      s.facades +
+      " 栋　倒塌 " +
+      s.collapsed +
+      " 栋　损失车辆 " +
+      (s.washed + s.floodedVehicles) +
+      " 辆",
+  );
+}
 export function tideUI() {
   if (!methods) return;
   const s = S.surge;
+  waveReport(s);
   const riding = s?.phase === "active" && !s.challenge;
   write(
     $("#surgeOpen span"),
@@ -237,7 +300,7 @@ export function tideUI() {
   );
   write(
     $("#freeWave span"),
-    riding ? (s.played ? "继续风暴潮挑战" : "查看当前巨浪") : "引发巨浪",
+    riding ? (s.played ? "继续风暴潮挑战" : "查看当前巨浪") : "引发巨浪 · Y",
   );
   if (!s?.challenge) return;
   if (s.aspect !== S.camera.aspect) focus();
@@ -287,11 +350,13 @@ export function tideUI() {
       $("#tideCopy"),
       "最深积水 " +
         n0(s.maxRoad) +
-        " 米　被冲走的车 " +
-        s.washed +
-        " 辆　受损外墙 " +
+        " 米　受损 " +
         s.facades +
-        " 栋",
+        " 栋　倒塌 " +
+        s.collapsed +
+        " 栋　车辆损失 " +
+        (s.washed + s.floodedVehicles) +
+        " 辆",
     );
   } else {
     write($("#tideRound"), wave);
@@ -303,7 +368,13 @@ export function tideUI() {
           ? "巨浪到岸"
           : "正在退潮",
     );
-    write($("#tideStatus"), "路面积水 " + n0(high) + " m");
+    write(
+      $("#tideStatus"),
+      "积水 " +
+        n0(high) +
+        " m" +
+        (s.facades ? " · 受损 " + s.facades + " 栋" : ""),
+    );
     $(".tideProgress div").style.width = (s.time / s.duration) * 100 + "%";
     write(
       $("#tideTitle"),

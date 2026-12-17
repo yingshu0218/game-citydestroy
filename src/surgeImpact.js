@@ -1,13 +1,5 @@
-import { S, V, road, clamp, surfaceHeight } from "./core.js";
-import {
-  surgeCell,
-  floodDepth,
-  rows,
-  columns,
-  edge,
-  cell,
-  rowZ,
-} from "./surge.js";
+import { S, V, clamp } from "./core.js";
+import { surgeCell } from "./surge.js";
 import { noise } from "./fracture.js";
 
 // Resolve pressure on the same objects as ordinary street interactions.
@@ -30,52 +22,49 @@ function speed(s, k) {
 function shove(s, x, z) {
   const k = surgeCell(x, z);
   if (k < 0) return V();
-  return V(-Math.max(0.1, s.qx[k]), 0, -s.qz[k]).normalize();
+  // Detached panels follow both incoming water and the backwash.
+  return V(-s.qx[k], 0, -s.qz[k]).normalize();
 }
-function damageFront(s, b, affect) {
-  if (!b.top || s.impacts.get(b) === s.round || b.removed) return;
-  // Sample only the exposed edge. A wall at the back of a dry block
-  // receives no force from the wave that stopped on its seaward face.
-  const x = b.x + b.w * 0.5;
-  let high = 0,
-    z = b.z;
-  for (let i = -2; i <= 2; i++) {
-    const at = b.z + b.d * 0.2 * i;
-    const d = floodDepth(x + 2, at);
-    if (d > high) {
-      high = d;
-      z = at;
+function impactWalls(s, affect) {
+  // Batch adjacent wet faces into one structural solve per building.
+  for (const [b, contacts] of s.loaded) {
+    let front;
+    for (const w of contacts) {
+      if (!s.barrier[w.n]) continue;
+      if (!front || w.peak > front.peak) front = w;
     }
-  }
-  if (high < 0.58) return;
-  const p = V(x + 0.01, Math.min(1.6, high + 0.58), z);
-  if (
-    affect(b, p, 6.8 + high * 1.6, clamp(10 + high * 15, 11, 33), {
-      silent: true,
-      water: true,
-    })
-  ) {
-    s.impacts.set(b, s.round);
-    s.wetBuildings.add(b);
-    s.facades = s.wetBuildings.size;
-    S.playSound?.("splash", p, 0.83);
-  }
-}
-function refreshCells(s) {
-  for (let j = 0; j < rows; j++) {
-    const z = rowZ(j);
-    for (let i = 10; i < columns; i++) {
-      const n = j * columns + i;
-      if (
-        s.barrier[n] &&
-        surfaceHeight(road(z) + edge - (i + 0.5) * cell, z) < 0.45
-      )
-        s.barrier[n] = 0;
+    if (!front || !b.top || b.removed) continue;
+    const { x, z, dx, dz, depth, speed } = front;
+    const at = V(x - dx * 1.8, Math.min(depth * 0.64, 3.5), z - dz * 1.8);
+    const current = V(dx, 0, dz).multiplyScalar(
+      Math.min(7.1, speed + Math.sqrt(depth) * 1.3),
+    );
+    const before = b.loss || 0,
+      height = b.top;
+    if (affect(b, at, 6, 0, { silent: true, water: s, contacts, current })) {
+      const first = !s.wetBuildings.has(b);
+      if (first) s.firstHeight.set(b, height);
+      s.wetBuildings.add(b);
+      s.facades = s.wetBuildings.size;
+      if (first || b.loss > before + 0.019) {
+        s.spray.push({ at, depth, current });
+        S.playSound?.(first ? "splash" : "breakwater", at, 0.73);
+      }
     }
+    for (const w of contacts) w.load = w.peak = 0;
   }
+  s.loaded.clear();
 }
 export function floodFrame(s, tipTree, bendPost, scatterCar, affect) {
-  if (s.peakDepth < 0.03) return;
+  if (s.peakDepth < 0.03 && !s.loaded.size) return;
+  if (s.loaded.size && s.ticks >= s.nextImpact) {
+    s.nextImpact = s.ticks + 9;
+    impactWalls(s, affect);
+  }
+  // Only count actual loss of standing height after first water contact.
+  s.collapsed = 0;
+  for (const [b, height] of s.firstHeight)
+    if (b.top < height * 0.5) s.collapsed++;
   // Water pushes already detached panels and cars in the direction of
   // the flux. Dense frames keep their gravity-driven motion.
   for (const a of S.actors) {
@@ -110,9 +99,22 @@ export function floodFrame(s, tipTree, bendPost, scatterCar, affect) {
   if (s.fxDebt < 0.09) return;
   const dt = s.fxDebt;
   s.fxDebt = 0;
-  if (s.lastCheck === undefined || S.time - s.lastCheck > 0.57) {
-    refreshCells(s);
-    s.lastCheck = S.time;
+  const battle = S.groundBattle;
+  if (battle) {
+    for (const c of battle.armor) {
+      if (!c.onRoad || c.wreck) continue;
+      const k = surgeCell(c.pos.x, c.pos.z);
+      const depth = k < 0 ? 0 : s.h[k],
+        v = k < 0 ? 0 : speed(s, k);
+      if (
+        overloaded(s, c, Math.max(0, depth - 1.2), v, dt, c.tank ? 8.2 : 5.3)
+      ) {
+        battle.submerge(c);
+        s.floodedVehicles++;
+        const current = shove(s, c.pos.x, c.pos.z).multiplyScalar(v);
+        s.spray.push({ at: c.pos.clone(), depth, current });
+      }
+    }
   }
   for (const c of S.traffic) {
     if (c.disabled) continue;
@@ -142,12 +144,4 @@ export function floodFrame(s, tipTree, bendPost, scatterCar, affect) {
       s.bent++;
     }
   }
-  if (s.peakDepth < 0.55) return;
-  s.frontage ??= S.houses.filter(
-    (b) =>
-      Math.abs(b.z) < 177 &&
-      b.x < road(b.z) - 17 &&
-      b.x + b.w / 2 > road(b.z) - 58,
-  );
-  for (const b of s.frontage) damageFront(s, b, affect);
 }

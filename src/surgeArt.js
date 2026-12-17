@@ -99,6 +99,10 @@ function wetSurface() {
       vec3 normal=normalize(vec3(drift.x,1.,drift.y));
       float fres=pow(1.-clamp(dot(eye,normal),0.,1.),3.);
       vec3 sea=mix(vec3(.043,.245,.242),vec3(.012,.124,.159),smoothstep(.0,1.94,depth));
+      // Entrained sediment increases with run-up into the street.
+      float shore=-18.+.00051*(pt.z+58.)*(pt.z+58.)+20.-pt.x;
+      float silt=smoothstep(11.,67.,shore)*(.37+.33*speed+.23*a.r);
+      sea=mix(sea,vec3(.203,.143,.089),silt);
       sea=mix(sea,vec3(.093,.155,.184),storm*.65);
       sea+=vec3(.17,.28,.31)*(.15+fres*.82+b.g*.16);
       float spec=max(.0,dot(reflect(-eye,normal),sun));
@@ -187,7 +191,11 @@ export function renderSurge(s) {
         k,
         h,
         v,
-        blocked ? 0.64 : col < 2 ? clamp(s.inflow[r] * 0.077, 0, 1) : 0,
+        blocked
+          ? clamp(0.31 + 0.105 * v + 0.22 * h, 0, 1)
+          : col < 2
+            ? clamp(s.inflow[r] * 0.077, 0, 1)
+            : 0,
       );
     }
   }
@@ -197,6 +205,27 @@ export function renderSurge(s) {
 // Water particles follow the moving lip offshore and the actual overtopping
 // or reflection at each wall cell. They never enter the debris collection.
 export function surfMist(s, spray) {
+  // Spray originates on the same wet face as the structural damage.
+  // Keep residual street impacts visible after the offshore crest is gone.
+  for (const { at, depth, current } of s.spray) {
+    const count = Math.min(19, 4 + Math.floor(depth * 3.5));
+    for (let i = 0; i < count; i++) {
+      const side = rnd(-0.58, 0.58);
+      spray(
+        at.x + rnd(-1, 1),
+        depth + rnd(-0.1, 0.38),
+        at.z + rnd(-1, 1),
+        -current.x * 0.47 + current.z * side,
+        rnd(2.5, 5.6) + depth * 0.65,
+        -current.z * 0.47 - current.x * side,
+        rnd(1.3, 3.3) + depth * 0.37,
+        0.49,
+        rnd(0.51, 1.19),
+        true,
+      );
+    }
+  }
+  s.spray.length = 0;
   if (!s.gain) return;
   for (let j = 0; j < rows; j++) {
     const z = rowZ(j) + rnd(-2, 2),

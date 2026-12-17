@@ -2195,3 +2195,58 @@ body:has(#tideDesk:not([hidden])) #world:active {
     gap: 0.48em;
   }
 }
+
+#waveReport {
+  font-size: clamp(13px, 1vw, 16px);
+  padding: 0.52em 0.78em 0.67em;
+  border-color: #8aeaf550;
+  background: linear-gradient(110deg, #093641ed, #0b1523dd);
+  font-variant-numeric: tabular-nums;
+  max-width: calc(100vw - var(--gap) * 2);
+  white-space: nowrap;
+}
+#waveReport > div:first-child {
+  display: flex;
+  gap: 0.58em;
+  align-items: center;
+}
+#waveReport i {
+  color: #87e8f7;
+  width: 1.36em;
+  height: 1.36em;
+}
+#wavePhase {
+  color: #b0f4ff;
+}
+#waveWater {
+  color: #d4eaec;
+}
+#waveView {
+  margin-left: auto;
+  padding: 0.42em 0.79em;
+  border: 1px solid #a5dbeb4a;
+  background: #a5dbeb1c;
+  border-radius: 6px;
+}
+#waveView:hover,
+#waveView[aria-pressed="true"] {
+  background: #85ebf03d;
+}
+#waveLoss {
+  margin-top: 0.27em;
+  color: #f7e2c5;
+}
+#hud:has(#raid:not([hidden])) #waveReport,
+#hud:has(#observation:not([hidden])) #waveReport,
+#hud:has(.pop:not([hidden])) #waveReport {
+  display: none;
+}
+@media (max-width: 480px), (max-height: 470px) {
+  #waveReport {
+    font-size: 12px;
+    padding: 0.37em 0.6em 0.52em;
+  }
+  #waveView {
+    padding: 0.45em 0.9em;
+  }
+}

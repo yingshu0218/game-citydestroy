@@ -5,6 +5,7 @@ import {
 } from "./operationDesk.js";
 import { inspectWreck } from "./operationView.js";
 import { running, operationAt } from "./operations.js";
+import { rows, columns, rowZ, cell, edge } from "./surge.js";
 import { initDesk, tideUI, exitSurge } from "./surgeDesk.js";
 import {
   displayObservation,
@@ -291,6 +292,10 @@ export function dialog(type) {
         ["桥区", "从地点菜单前往海湾大桥或海滨立交"],
         ["敌军炮击", "按 7 启动，先闻炮声，可看到移动的短尾迹"],
         ["蜂群 / 旋翼", "8 无人机分批俯冲，9 双旋翼机掠海"],
+        [
+          "巨浪冲城",
+          "Y 引发巨浪，点「近看」观察水流冲击街区。J 进入防潮闸挑战",
+        ],
         ["两栖登陆", "0 登陆，橙色车队与蓝色守军在滨海大道交战。B 开关守军"],
         ["查看残骸", "K 依次查看双方残骸。X 结束行动后仍保留，R 重建清除"],
         ["跟拍 / 返回", "G 或再次点正在进行的行动。移动时退出跟拍"],
@@ -564,6 +569,36 @@ function drawMap(el, x, z, k) {
     ctx.fillRect(b.x - b.w * 0.5, b.z - b.d * 0.5, b.w, b.d);
     ctx.strokeRect(b.x - b.w * 0.5, b.z - b.d * 0.5, b.w, b.d);
   }
+  if (S.surge?.peakDepth > 0.05) {
+    const h = S.surge.h;
+    // Paint adjacent wet cells as runs, preserving gaps around dry blocks.
+    for (let j = 0; j < rows; j++) {
+      const z = rowZ(j),
+        x = road(z) + edge;
+      for (let i = 0; i < columns; ) {
+        const depth = h[j * columns + i];
+        if (depth < 0.12) {
+          i++;
+          continue;
+        }
+        const deep = depth > 0.75,
+          start = i++;
+        while (
+          i < columns &&
+          h[j * columns + i] >= 0.12 &&
+          h[j * columns + i] > 0.75 === deep
+        )
+          i++;
+        ctx.fillStyle = deep ? "#1abcedcf" : "#60c6da87";
+        ctx.fillRect(
+          x - i * cell,
+          z - cell * 0.5,
+          (i - start) * cell + 0.35,
+          cell + 0.25,
+        );
+      }
+    }
+  }
   if (S.invasion && S.defenseEnabled) {
     for (const { w, time } of S.invasion.flares) {
       if (!w.group.visible || S.invasion.time < time) continue;
@@ -641,6 +676,7 @@ function drawMap(el, x, z, k) {
 let oldYaw,
   oldX,
   oldZ,
+  lastFlood,
   oldDamage,
   oldPulses = false;
 function invasionUI() {
@@ -843,6 +879,7 @@ export function uiFrame() {
     }
   }
   if (
+    S.surge?.ticks >> 2 !== lastFlood ||
     S.barrage?.landed ||
     S.invasion?.recent.length ||
     S.operations.length ||
@@ -864,7 +901,15 @@ export function uiFrame() {
     )
       drawMap($("#radar"), S.cam.x, S.cam.z, 1.48);
     else if (overview) drawMap($("#radar"), -124, -274, 0.354);
+    else if (
+      S.surge &&
+      !S.surge.played &&
+      !S.mode &&
+      S.surge.phase === "active"
+    )
+      drawMap($("#radar"), -48, 0, 1.2);
     else drawMap($("#radar"), S.cam.x, S.cam.z, 1.16);
+    lastFlood = S.surge?.ticks >> 2;
     oldPulses = overview;
     oldYaw = S.yaw;
     oldX = S.cam.x;

@@ -93,7 +93,7 @@ function advanceGuard(ev, unit, age) {
     unit.wash = ev.time + 0.32;
   }
 }
-function hit(ev, unit, damage) {
+function hit(ev, unit, damage, submerged = false) {
   if (unit.wreck || !unit.mesh.visible) return;
   unit.hp = Math.max(0, unit.hp - damage);
   const p = unit.pos.clone().add(V(0, 1.76, 0));
@@ -107,6 +107,11 @@ function hit(ev, unit, damage) {
   const wreck = burn(unit);
   ev.losses.push(wreck);
   ev.recent.push({ p, time: ev.time });
+  if (submerged) {
+    wreck.heat = 0;
+    S.playSound?.("plunge", p, 0.88, false, ev);
+    return;
+  }
   localLight(p, ev);
   ev.sparks.push({ p, size: 24, begin: ev.time, life: 0.47 });
   // Destruction settles the same model. A secondary effect can shake
@@ -247,6 +252,7 @@ export function prepareBattle(ev, models) {
       ship: a.ship,
     };
   });
+  ev.submerge = (unit) => hit(ev, unit, unit.hp, true);
   ev.blast = (p, r, power, opt) => blast(ev, p, r, power, opt);
   ev.finishBattle = () => {
     for (const boat of ev.units) keepDeck(boat);

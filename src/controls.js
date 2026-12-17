@@ -207,8 +207,8 @@ export function controls() {
       if (!e.repeat) surgeKey(e.code);
       return;
     }
-    if (!e.repeat && e.code === "KeyJ") {
-      enterSurge();
+    if (!e.repeat && (e.code === "KeyJ" || e.code === "KeyY")) {
+      enterSurge(e.code === "KeyJ");
       return;
     }
     keys.add(e.code);

@@ -1,3 +1,4 @@
+import { floodDepth } from "./surge.js";
 import { T, S, V, U, Batch, clamp } from "./core.js";
 
 // Detach the original surfaces, including the turret's last pose. Burning
@@ -222,6 +223,10 @@ export function wreckFrame(cloud) {
       0,
       w.heat - (S.dt * (1 + 1.85 * S.rain)) / (w.tank ? 76 : 61),
     );
+    if (w.road && w.heat && S.surge) {
+      const water = floodDepth(pos.x, pos.z);
+      w.heat = Math.max(0, w.heat - S.dt * clamp((water - 1.19) * 1.7, 0, 3));
+    }
     const h = clamp(w.heat * 1.9, 0, 1);
     const flicker = 0.83 + 0.17 * Math.sin(w.age * 11 + seed);
     mesh.material.emissive.setRGB(

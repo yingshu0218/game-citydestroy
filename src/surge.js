@@ -3,7 +3,7 @@ import { S, T, U, uniform, V, road, clamp, surfaceHeight } from "./core.js";
 // The grid follows the curving boulevard. Each cell covers 4 x 4 metres.
 // Rows run from south (left when viewed from the bay) to north.
 export const rows = 80,
-  columns = 20,
+  columns = 44,
   cell = 4,
   edge = 20,
   width = 320;
@@ -114,11 +114,12 @@ export function newSurge(challenge = true, rand = Math.random) {
     phase: challenge ? "ready" : "active",
     challenge,
     played: challenge,
+    amplitude: challenge ? 1 : 1.94,
     time: 0,
     debt: 0,
     round: 0,
     timing: challenge ? [9, 22, 35, 40] : [7],
-    duration: challenge ? 52 : 20,
+    duration: challenge ? 52 : 29,
     peaks: challenge ? schedule(rand) : [[5.9, 8.35, 7.6, 8.9, 6.4]],
     fronts: [-800, -800, -800, -800],
     gain: 0,
@@ -151,13 +152,44 @@ export function newSurge(challenge = true, rand = Math.random) {
     bent: 0,
     facades: 0,
     wetBuildings: new Set(),
+    brokenBuildings: new Set(),
+    openings: 0,
+    walls: [],
+    collapsed: 0,
+    firstHeight: new Map(),
+    loaded: new Map(),
+    spray: [],
+    nextImpact: 0,
+    floodedVehicles: 0,
   });
   lobes(s);
   for (let j = 0; j < rows; j++) {
     const z = rowZ(j);
     for (let i = 10; i < columns; i++) {
       const x = road(z) + edge - (i + 0.5) * cell;
-      if (S.grid && surfaceHeight(x, z) > 0.45) s.barrier[j * columns + i] = 1;
+      if (!S.grid || surfaceHeight(x, z) <= 0.45) continue;
+      const n = j * columns + i;
+      // Capture the actual footprint. A surviving roof above a missing
+      // ground-level bay must not keep acting like a watertight wall.
+      const b = S.grid
+        .get((Math.floor(x / 32) + 64) * 2048 + Math.floor(z / 32))
+        ?.find(
+          (b) =>
+            b.top > 0 &&
+            !b.removed &&
+            Math.abs(x - b.x) < b.w * 0.5 &&
+            Math.abs(z - b.z) < b.d * 0.5,
+        );
+      if (b?.structure && !b.structure.occupiedAt(x, z)) continue;
+      s.barrier[n] = 1;
+      if (b) {
+        const faces = [];
+        if (i > 1) faces.push([n - 1, n - 2, -1, 0]);
+        if (i < columns - 2) faces.push([n + 1, n + 2, 1, 0]);
+        if (j > 1) faces.push([n - columns, n - columns * 2, 0, -1]);
+        if (j < rows - 2) faces.push([n + columns, n + columns * 2, 0, 1]);
+        s.walls.push({ n, x, z, b, faces, load: 0, peak: 0 });
+      }
     }
   }
   setForecast(s);
@@ -203,7 +235,10 @@ function tideStep(s, dt) {
   )
     s.round++;
   setForecast(s);
-  s.gain = smooth(0, 1, t) * (1 - smooth(s.duration - 5, s.duration - 2, t));
+  s.gain =
+    s.amplitude *
+    smooth(0, 1, t) *
+    (1 - smooth(s.duration - 5, s.duration - 2, t));
   for (let k = 0; k < s.timing.length; k++)
     s.fronts[k] = (s.timing[k] - t) * 21;
   U.tidalFront.value.set(...s.fronts);
@@ -234,6 +269,52 @@ function moveGates(s, dt) {
 export function gateHeight(s, i) {
   return 6.65 * s.gates[i];
 }
+// An impermeable face has zero outgoing flux. Measure the incoming
+// momentum one face upstream and the head of water banked against it.
+// Integrate with the fixed water clock, independently of render rate.
+function bankPressure(s, dt) {
+  const { h, qx, qz } = s;
+  for (const wall of s.walls) {
+    const { n, b, x, z } = wall;
+    if (!s.barrier[n]) continue;
+    if (!b.top || b.removed || (b.structure && !b.structure.occupiedAt(x, z))) {
+      s.barrier[n] = 0;
+      if (s.wetBuildings.has(b)) s.openings++;
+      continue;
+    }
+    let stress = 0,
+      depth = 0,
+      speed = 0,
+      dx = 0,
+      dz = 0;
+    for (const [wet, up, u, v] of wall.faces) {
+      const d = h[wet];
+      if (d < 0.22) continue;
+      const q = u ? (u < 0 ? qx[up] : -qx[wet]) : v < 0 ? qz[up] : -qz[wet];
+      const incoming = clamp(q / Math.max(0.15, h[up], d * 0.35), 0, 10);
+      const load = d * (0.51 * d + 0.073 * incoming * incoming) - 0.044;
+      if (load <= stress) continue;
+      stress = load;
+      depth = d;
+      speed = incoming;
+      dx = u;
+      dz = v;
+    }
+    if (!stress) continue;
+    wall.load += stress * dt;
+    if (stress > wall.peak) {
+      wall.peak = stress;
+      wall.depth = depth;
+      wall.speed = speed;
+      wall.dx = dx;
+      wall.dz = dz;
+    }
+    if (wall.load >= 0.21) {
+      if (!s.loaded.has(b)) s.loaded.set(b, new Set());
+      s.loaded.get(b).add(wall);
+    }
+  }
+}
 function gridStep(s, dt) {
   const { h, qx, qz, out, change, barrier } = s;
   const factor = dt / cell;
@@ -261,7 +342,12 @@ function gridStep(s, dt) {
   for (let j = 0; j < rows; j++) {
     for (let i = 0, k = j * columns; i < columns; i++, k++) {
       if (i < columns - 1)
-        link(k, k + 1, qx, s.current[j] * (1 - (0.45 * i) / columns));
+        link(
+          k,
+          k + 1,
+          qx,
+          s.current[j] * Math.max(0.19, 1 - i * cell * 0.005625),
+        );
       if (j < rows - 1) link(k, k + columns, qz);
     }
   }
@@ -330,6 +416,7 @@ function gridStep(s, dt) {
     }
   }
   s.peakDepth = max;
+  if (max > 0.22) bankPressure(s, dt);
   if (s.phase === "active") {
     s.loss += ((dt * exposure) / (rows * 6)) * 17;
     s.score = Math.max(0, 100 - Math.round(s.loss));
@@ -352,6 +439,7 @@ export function stepSurge(dt) {
     gridStep(s, clockStep);
     if (s.phase === "active" && s.time + 1e-7 >= s.duration) {
       s.phase = s.challenge ? "result" : "drain";
+      s.endTime = S.time;
       s.gain = 0;
       s.selected = [];
       U.tidalStrength.value = 0;

@@ -48,7 +48,7 @@ async function main() {
   await physics();
   controls();
   ui();
-  if (!S.surge?.challenge && S.camera.aspect < 0.78) S.yaw = -0.103;
+  if (!S.surge && S.camera.aspect < 0.78) S.yaw = -0.103;
   setupObservation();
   S.last = performance.now() - 16;
   render(performance.now());

@@ -354,6 +354,12 @@ function release(parts, opts = {}) {
     v.copy(parent.body.velocityAtPoint(pos));
   } else if (collapse) {
     fallMotion(parts[0].bend, pivot, spin, v);
+  } else if (opts.current) {
+    // Carry a dislodged panel inland with the flow. No radial blast,
+    // upward kick or arbitrary spin on water damage.
+    v.copy(opts.current).multiplyScalar(sheet ? 0.84 : 0.34);
+    v.y = -0.14;
+    spin.set(-v.z, 0, v.x).multiplyScalar(0.13);
   } else {
     const dir = pos.clone().sub(source);
     if (sheet) {
@@ -690,7 +696,9 @@ function affect(b, p, r, power, opt = {}) {
   const existing = b.structure;
   const prior = b.loss || 0,
     st = (b.structure ??= new Structure(b));
-  const { touched, cladding, failed, free } = st.hit(p, r, power, opt);
+  const { touched, cladding, failed, free } = opt.water
+    ? st.inundate(p, opt.contacts)
+    : st.hit(p, r, power, opt);
   if (!touched) {
     if (!existing) b.structure = null;
     return false;
@@ -700,9 +708,12 @@ function affect(b, p, r, power, opt = {}) {
     b,
     st.pending.length ? 3 : failed.length ? 2 : cladding.length ? 1 : 0,
   );
+  if (opt.water && (failed.length || free.length))
+    opt.water.brokenBuildings.add(b);
   const scaled = opt.silent ? power * 0.48 : power;
   emitGroups(cladding, cladding.length > 24 ? 5 : 1, {
     source: p,
+    current: opt.current,
     power: scaled,
   });
   emitGroups(
@@ -712,7 +723,7 @@ function affect(b, p, r, power, opt = {}) {
       : failed.length > 10
         ? 4
         : 1,
-    { source: p, power: scaled },
+    { source: p, current: opt.current, power: scaled },
   );
   unsupported(st, free);
   if (cladding.length) {

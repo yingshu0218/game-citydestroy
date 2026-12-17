@@ -843,6 +843,46 @@ export class Structure {
       if (!c.hp) failed.push(this.take(c, true));
       else if (c.skin && !c.finish) cladding.push(this.take(c, false));
     }
+    return this.resolveDamage(p, touched, cladding, failed);
+  }
+  // Water loads the bays bordering a wet grid face. Sheet loss,
+  // ground scour and member damage accumulate at different rates.
+  // Unsupported sections are still released by the normal gravity solver.
+  inundate(p, contacts) {
+    const cladding = [],
+      failed = [];
+    let touched = false;
+    const { b, nx, nz, dx, dz, dy } = this;
+    for (const wall of contacts) {
+      const i = clamp(Math.floor((wall.x - b.x + b.w * 0.5) / dx), 0, nx - 1);
+      const k = clamp(Math.floor((wall.z - b.z + b.d * 0.5) / dz), 0, nz - 1);
+      for (let j = 0; j < this.ny && j * dy < wall.depth; j++) {
+        const c = this.lookup[(j * nz + k) * nx + i];
+        if (!c?.frame) continue;
+        const wet = 1 - (j * dy) / wall.depth;
+        const resistance =
+          (c.core ? 2.15 : 1) * (b.villa ? 4.25 : b.landmark ? 15 : 10.4);
+        const strain =
+          (wall.load * wet * wet * (0.9 + 0.21 * noise(b.index * 177 + c.id))) /
+          resistance;
+        if (c.skin)
+          c.finish = clamp(c.finish - strain * (b.villa ? 6.6 : 10.5), 0, 1);
+        if (c.base) {
+          const soil = c.soil ?? 1;
+          c.soil = Math.max(
+            Math.min(0.09, soil),
+            soil - strain * (0.21 + 0.061 * wall.speed),
+          );
+        }
+        c.hp = clamp(c.hp - strain, 0, 1);
+        touched = true;
+        if (!c.hp) failed.push(this.take(c, true));
+        else if (c.skin && !c.finish) cladding.push(this.take(c, false));
+      }
+    }
+    return this.resolveDamage(p, touched, cladding, failed);
+  }
+  resolveDamage(p, touched, cladding, failed) {
     if (failed.length) wound(this, failed);
     if (touched) this.focus.copy(p);
     const free = touched ? this.balance() : [];

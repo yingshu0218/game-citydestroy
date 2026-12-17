@@ -2699,3 +2699,182 @@ test("街战重复登陆会改选通畅路口，先前的残骸仍阻塞车道�
     resetPhysics();
   }
 });
+
+import { surfMist } from "./src/surgeArt.js";
+import { floodFrame } from "./src/surgeImpact.js";
+test("巨浪先越堤再伤楼，承重失效会打开进水口，后排街区延迟受损且退水后不复原", () => {
+  beginWeather(0, 3.2);
+  try {
+    const s = newSurge(false);
+    S.cam.set(117, 65, 154);
+    const high = new Set();
+    let first = Infinity,
+      back = Infinity,
+      panels = 0,
+      splash = 0;
+    simulateWeather(8.5, true);
+    assert(s.maxRoad > 1 && !s.facades && !S.damage);
+    for (let i = 0; i < 370; i++) {
+      simulateWeather(0.05, true);
+      if (s.facades) first = Math.min(first, s.time);
+      for (const b of s.wetBuildings) {
+        if (b.x + b.w * 0.5 < road(b.z) - 38) back = Math.min(back, s.time);
+        if (b.structure.pending.length) high.add(b);
+      }
+      if (s.spray.length) {
+        surfMist(s, (x, y, z, vx, vy, vz, size) => {
+          if (x < road(z) - 14) {
+            assert(y > 0 && size > 0 && Number.isFinite(vx + vy + vz));
+            splash++;
+          }
+        });
+        assert.equal(s.spray.length, 0);
+      }
+      for (const a of S.actors)
+        if (a.data) {
+          if (a.data.sheet) panels++;
+          assert(a.body.linvel().y <= 1e-5);
+        }
+    }
+    assert(first > 9 && back > first + 1 && back < 27);
+    assert(panels && splash && high.size);
+    assert(
+      s.brokenBuildings.size >= 4 &&
+        s.facades > s.collapsed &&
+        s.collapsed >= 3,
+    );
+    assert(
+      [...s.wetBuildings].some((b) => b.loss > 0 && b.loss < 0.5 && b.top > 0),
+    );
+    assert(
+      s.openings > 0 && s.walls.some((w) => !s.barrier[w.n] && s.h[w.n] > 0.03),
+    );
+    assert(s.walls.every((w) => !s.barrier[w.n] || s.h[w.n] === 0));
+    assert(
+      S.damage > 0.08 &&
+        S.houses.filter((b) => b.z < -220).every((b) => !b.loss),
+    );
+    const lost = [...s.wetBuildings].filter((b) => b.top < b.h * 0.5);
+    const mass = s.h.reduce((sum, h) => sum + h, 0) * 16;
+    close(mass + s.drained, s.injected, "volume through newly opened bays");
+    stepSurge(105);
+    assert(!S.surge && lost.every((b) => b.top < b.h * 0.5));
+    assert(S.damage > 0.08);
+  } finally {
+    resetPhysics();
+  }
+  assert(
+    !S.damage && !S.surge && S.houses.every((b) => !b.loss && b.top === b.h),
+  );
+});
+test("巨浪水压从实际接水面累积，浅水不打穿干燥楼层，冲刷不会修复已经沉降的地基", () => {
+  beginWeather(0, 0);
+  try {
+    const s = newSurge(false);
+    const wall = s.walls.find(
+      (w) => w.b.villa && !s.barrier[w.n - 1] && w.b.z > 0,
+    );
+    assert(wall);
+    const n = wall.n - 1;
+    function apply(speed) {
+      s.h[n] = s.h[n - 1] = 0.95;
+      s.qx[n - 1] = speed;
+      stepSurge(1 / 30);
+      return wall.load;
+    }
+    const calm = apply(0);
+    wall.load = 0;
+    const moving = apply(6);
+    assert(calm > 0 && moving > calm * 1.6);
+    const st = new Structure(wall.b);
+    const at = V(wall.x, wall.depth, wall.z);
+    const cfg = { ...wall, load: 0.45 };
+    st.inundate(at, [cfg]);
+    const marked = st.cells.filter((c) => c.hp < 1);
+    assert.equal(marked.length, 1);
+    const column = marked[0],
+      hp = column.hp;
+    assert(column.base && hp > 0 && column.soil < 1);
+    column.soil = 0.02;
+    st.inundate(at, [cfg]);
+    assert(column.soil <= 0.02);
+    assert(column.hp < hp && st.cells.every((c) => c.j === 0 || c.hp === 1));
+    assert(!st.cells.some((c) => !c.frame));
+  } finally {
+    resetPhysics();
+  }
+});
+test("巨浪实测及时换闸能够减少建筑受损及车辆损失", () => {
+  function run(protect) {
+    beginWeather(0, 3.2);
+    const s = newSurge(true, () => 0.21);
+    startSurge();
+    let round = -1;
+    while (s.phase === "active") {
+      if (protect && round !== s.round) {
+        round = s.round;
+        const pair = [0, 1, 2, 3, 4]
+          .sort((a, b) => s.forecasts[b] - s.forecasts[a])
+          .slice(0, 2);
+        for (const a of [...s.selected]) if (!pair.includes(a)) toggleGate(a);
+        for (const a of pair) if (!s.selected.includes(a)) toggleGate(a);
+      }
+      simulateWeather(0.05, true);
+    }
+    return {
+      loss: S.damage,
+      facades: s.facades,
+      washed: s.washed,
+      score: s.score,
+    };
+  }
+  try {
+    const open = run(false),
+      protectedCity = run(true);
+    assert(
+      open.facades > protectedCity.facades &&
+        open.washed > protectedCity.washed,
+    );
+    assert(open.loss > protectedCity.loss && protectedCity.score > open.score);
+  } finally {
+    resetPhysics();
+  }
+});
+test("巨浪淹没路上装甲车辆时留下熄火残骸，浸水可扑灭已经燃烧的车体", () => {
+  invasionScene();
+  try {
+    assert(beginOperation("landing"));
+    const ev = S.groundBattle;
+    driveStreet(ev, 12.8);
+    const a = ev.convoy[0],
+      b = ev.guards[0];
+    strike(a.pos.clone().add(V(0, 2, 0)), 2.3, 38);
+    assert(a.wreck?.heat === 1 && !b.wreck);
+    const s = newSurge(false);
+    const dry = ev.guards[4];
+    for (const car of [a, b]) {
+      const k = surgeCell(car.pos.x, car.pos.z);
+      assert(k >= 0);
+      s.h[k] = s.peakDepth = 5;
+      s.qx[k] = 34;
+    }
+    S.dt = 0.05;
+    for (let i = 0; i < 28; i++) {
+      floodFrame(
+        s,
+        () => {},
+        () => {},
+        () => {},
+        () => {},
+      );
+      wreckFrame(() => {});
+    }
+    assert(!a.wreck.heat && b.wreck?.heat === 0 && !dry.wreck);
+    assert(s.floodedVehicles === 1 && S.wrecks.length === 2);
+    stopEvent();
+    assert(S.wrecks.every((w) => w.mesh.parent === S.scene));
+  } finally {
+    resetFX();
+    resetPhysics();
+  }
+});

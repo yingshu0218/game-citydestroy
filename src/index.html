@@ -16,6 +16,12 @@
    <div class="damage"><div>破坏率 <strong id="rate">0.0%</strong></div><div class="track"><div id="fill"></div></div></div>
   </div>
   <div class="mode glass" aria-label="游戏模式"><button data-mode="0" aria-pressed="true"><i data-i="layers"></i>策略</button><button data-mode="1" aria-pressed="false"><i data-i="aim"></i>第一人称</button><button id="surgeOpen" aria-keyshortcuts="J" title="风暴潮挑战 J"><i data-i="surge"></i><span>风暴潮</span></button></div>
+  <section class="glass" id="waveReport" hidden aria-label="巨浪灾情">
+   <div><i data-i="surge"></i><strong id="wavePhase" aria-live="polite">巨浪逼近</strong><span id="waveWater"></span>
+    <button id="waveView" aria-pressed="false" title="切换海湾与街区视角">近看</button>
+   </div>
+   <div id="waveLoss"></div>
+  </section>
   <div class="glass" id="observation" hidden>
    <button id="startFall" title="只改变一侧地基的承载能力，观察双塔商圈的楼体变化">开始沉降演示</button>
    <span id="detached" hidden></span>
@@ -40,7 +46,7 @@
    <label>基础风速<output id="speedOut"></output></label><input id="wind" aria-label="风速" type="range" min="0" max="44" value="3.2" step="0.1">
    <label>风向<output id="directionOut"></output></label><input id="direction" aria-label="风向" type="range" min="0" max="359" value="110">
    <label>日照时间<output id="hourOut"></output></label><input id="hour" aria-label="日照时间" type="range" min="6" max="19.5" value="16" step="0.1">
-   <button id="freeWave" title="查看海面巨浪涌入滨海大道"><i data-i="surge"></i><span>引发巨浪</span></button>
+   <button id="freeWave" aria-keyshortcuts="Y" title="巨浪冲击滨海街区 Y"><i data-i="surge"></i><span>引发巨浪</span></button>
    <button id="defaultSky"><i data-i="restart"></i>恢复默认天气</button>
   </section>
  </div>
